@@ -26,3 +26,9 @@ Invalid seed hex/length crashed silently; now validated errors. Coin javascript:
 verify-all: compile errors [], bytecode 9224, local verify true, tamper false, mainnet precompile 0x...01.
 fuzz-audit: img element false, VERIFIED, TAMPER REJECTED, bad/short seed rejected, bad proof FAILED, javascript: coin rejected, negative price rejected, pageerrors/dialogs [].
 unslop detect index.html: found nothing, exit 0. Secrets grep: no keys/mnemonics; .env.example empty deployer key.
+
+## Round 2 — 2026-12-30 deep test
+Fixed: imported proof ignored by mainnet/tamper (used local proof) — now currentProof everywhere; manifest key-order fragility — canonical sorted signing, legacy verify retained; proof schema not validated (app/chain/alg/sha/size/time/title) — strict; empty text signed title hash — rejected; unicode surrogate slice — codepoint trunc; stale proof after identity change — cleared; seed 0x/whitespace; proof >100k rejected; coin bare https:// rejected; price >1e9 rejected; RPC chainId 196 verified before eth_call.
+Contract fixed: free/repeat license passport farm (price>0 + once per buyer/work), anchor score once per fingerprint, manifest >4096 rejected, setCoin https-only onchain. Compile 10,985B.
+Tests: fuzz-deep mobile 375 no overflow, unicode, reordered proof VERIFIED, tamper each field FAILED, malformed/oversize rejected, empty/coin/price rejected, pageerrors []. unslop 0. Live Pages 200 (pre-round2 until upload).
+Unfixed: creator contract rejecting payment locks license (no pull-payment), passport still Sybil-farmable across identities, seed plaintext, noble/precompile unaudited, large file 50MB in-memory hash.
