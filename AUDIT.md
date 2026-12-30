@@ -1,0 +1,28 @@
+# QuantVault Audit — 2026-12-30
+Scope: every file in ~/workspace/quantvault (excl node_modules/.git binaries), live https://gunpyr.github.io/quantvault/ fetched, repo index/README only on GitHub (contract/docs not yet uploaded — parent browser step).
+Tools: bb-local-toolkit/bug-bounty methodology (prove harm), unslop detector, solc compile, headless Chromium fuzz (scripts/fuzz-audit.mjs), mainnet eth_call. cbh/slither/semgrep not installed/applicable; npm audit blocked 403 policy.
+
+## Critical — FIXED
+1. XSS via innerHTML: title/file name/coin/guardians/RPC JSON injected into DOM; seed in page = identity theft chain. Fixed textContent everywhere; fuzz `<img onerror>` creates no element, no dialog.
+2. Contract anchor replay: any valid PQ sig anchored arbitrary id/manifest/price as caller. Fixed: id/manifestHash/fingerprint derived onchain from signed manifest+pk.
+3. Royalty trapped: license sent price-royalty, royalty locked forever, no withdraw. Fixed: creator full price, excess refunded, royalty recorded for resale.
+4. royaltyBps>10000 underflow; fixed cap. Reentrancy on license call; fixed lock + state before call. Self-license score farm; fixed no score self-buy.
+5. Fake success: buttons showed loading/done check even on failure; mint/passport/coin claimed created/issued/saved locally. Fixed press effect only, honest local draft/preview copy in UI+README.
+6. No proof import: "anyone can verify" false. Fixed paste proof JSON + export in sign output. Length checks pk1952/sig3309.
+
+## High/Medium — FIXED
+Invalid seed hex/length crashed silently; now validated errors. Coin javascript: URL accepted; now https only, guardians exactly 3 distinct. Negative price/royalty>100; validated. Mainnet fetch no timeout/error; now 15s abort, HTTP/RPC errors. File size cap 50MB. Guardian zero/dup/self onchain validated. verifyPQ length checks. @noble/post-quantum "latest" pinned 0.8.2. LICENSE + .gitignore added. README stale 6,422B/claims corrected.
+
+## Unfixed / risks
+- Contract NOT deployed; license/passport/coin/recovery not onchain yet. Guardian rotation execution absent (registry only).
+- Passport score Sybil/junk-work farmable; anchor proves signing, not authorship/truth/originality. First-anchor race: copier can anchor stolen manifest first (creator = msg.sender, not bound to PQ identity owner proof beyond sig possession).
+- Seed backup plaintext in DOM, no encryption/passkey; XSS elsewhere = total loss. Noble + X Layer PQ precompile unaudited.
+- Manifest JSON.stringify canonicalisation fragile across implementations; time is self-asserted, no trusted timestamp until anchor tx.
+- index.template.html stale dark pre-unslop version — do not rebuild from it. app/bundle.js regenerated from app/main.js; index.html is shipped artifact.
+- GitHub repo lacks contract/docs/AUDIT; live Pages still pre-audit build until parent uploads fixed index.html.
+- RESEARCH/PLAN contain aspirational components (C2PA, AA, bonding) not built; PQ-VERIFY gas/claims verified live earlier.
+
+## Tool outputs
+verify-all: compile errors [], bytecode 9224, local verify true, tamper false, mainnet precompile 0x...01.
+fuzz-audit: img element false, VERIFIED, TAMPER REJECTED, bad/short seed rejected, bad proof FAILED, javascript: coin rejected, negative price rejected, pageerrors/dialogs [].
+unslop detect index.html: found nothing, exit 0. Secrets grep: no keys/mnemonics; .env.example empty deployer key.
