@@ -42,3 +42,6 @@ Verified headless 375px: seed/sign status short, VERIFIED, TAMPER REJECTED, pric
 
 ## Round 5 — 2026-12-30 17:14 WAT RPC failure injection
 22 stubbed-fetch scenarios vs real onchain handler. Fixed: malformed RPC result (true/"1"/"0x01"/huge hex/id mismatch/no jsonrpc/malleable chainId) previously claimed MAINNET VERIFIED; missing/null/value-2 result misreported "returned 0" without fallback. Now strict envelope+chainId 0xc4+exact 32B 0/1 result, malformed falls back to second RPC, timeout cleared in finally. 22/22 pass, fuzz-deep regression pass. Residual: well-formed lying primary RPC trusted (no quorum).
+
+## Round 6 — 2026-12-30 18:14 WAT concurrency races
+12 scenarios/15 assertions, deterministic digest+fetch delays. Fixed: busy() only disabled triggering button — gen during sign silently re-signed under new identity (works reset), restore during gen left displayed fp != exported seed identity, gen/edit/verify during onchain left MAINNET VERIFIED over cleared identity or tampered pasted proof, mint/passport/verify during sign emitted stale results, export-seed display overwritten by late identity output. Now selective state-button locks (coin stays live), busyOp dispatch guard, identitySeq stale-completion guard, sign keys snapshot+abort, onchain proof-snapshot verdict withholding. 15/15 pass, fuzz-deep regression pass.
