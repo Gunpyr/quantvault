@@ -39,3 +39,6 @@ Verified headless 375px: seed/sign status short, VERIFIED, TAMPER REJECTED, pric
 
 ## Round 4 — 2026-12-30 16:14 WAT property-based manifest/proof fuzz
 600/600 pass (24 random manifests x roundtrip/key-order/19 mutations/sig+pk flips/truncate/extend). Fixed: whitespace-malleable proof hex verified locally but built invalid onchain eth_call data (now normalized via unhex/hex); check() schema now exactly-8-keys, non-empty title, ISO-UTC time string only. Noted: NFC/NFD title visual collision, 200-codepoint title truncation collision (hash still binds), duplicate-key last-wins safe, no __proto__ pollution. Bundle rebuilt+inlined; fuzz-deep regression pass. Parent upload index.html/app/property script/AUDIT/ledger.
+
+## Round 5 — 2026-12-30 17:14 WAT RPC failure injection
+22 stubbed-fetch scenarios vs real onchain handler. Fixed: malformed RPC result (true/"1"/"0x01"/huge hex/id mismatch/no jsonrpc/malleable chainId) previously claimed MAINNET VERIFIED; missing/null/value-2 result misreported "returned 0" without fallback. Now strict envelope+chainId 0xc4+exact 32B 0/1 result, malformed falls back to second RPC, timeout cleared in finally. 22/22 pass, fuzz-deep regression pass. Residual: well-formed lying primary RPC trusted (no quorum).
