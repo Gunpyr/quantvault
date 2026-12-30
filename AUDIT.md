@@ -36,3 +36,6 @@ Unfixed: creator contract rejecting payment locks license (no pull-payment), pas
 ## Round 3 — Accessibility WCAG 2.2 AA fixes (approved)
 Fixed A11Y-1 step contrast #8a5a12, A11Y-2 input border #8a8268, A11Y-3 seed non-live + password input, A11Y-4 proof non-live short status, A11Y-5 focusable labelled outputs, A11Y-6 main tabindex=-1, A11Y-7 role=alert + aria-invalid/describedby, A11Y-8 disabled/aria-busy async, A11Y-9 input types + section aria-labelledby.
 Verified headless 375px: seed/sign status short, VERIFIED, TAMPER REJECTED, price aria-invalid+alert, no overflow/errors. fuzz-deep pass. unslop detector 0 findings. Screenshot app-screenshot-a11y.png.
+
+## Round 4 — 2026-12-30 16:14 WAT property-based manifest/proof fuzz
+600/600 pass (24 random manifests x roundtrip/key-order/19 mutations/sig+pk flips/truncate/extend). Fixed: whitespace-malleable proof hex verified locally but built invalid onchain eth_call data (now normalized via unhex/hex); check() schema now exactly-8-keys, non-empty title, ISO-UTC time string only. Noted: NFC/NFD title visual collision, 200-codepoint title truncation collision (hash still binds), duplicate-key last-wins safe, no __proto__ pollution. Bundle rebuilt+inlined; fuzz-deep regression pass. Parent upload index.html/app/property script/AUDIT/ledger.
