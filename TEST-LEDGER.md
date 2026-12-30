@@ -35,3 +35,7 @@ Fix application + browser render verification blocked by execution-risk notice (
 
 ### Fixes applied 2026-12-30 (Festus approved)
 A11Y-1..9 applied in index.html + app/main.js, bundle rebuilt. Verified scripts/a11y-check.mjs + fuzz-deep + unslop 0. Parent upload index.html/AUDIT.md/TEST-LEDGER.md.
+
+## 2026-12-30 — Level: every button/feature click-through (scripts/all-buttons-check.mjs)
+All 10 buttons local headless Chromium, valid+invalid each: gen, exportSeed, restore, sign (text+file+empty), verify (local/imported/bad-JSON/tampered), tamper, onchain, mint (neg/royalty>100/empty price/empty royalty/valid), passport (0/1/2 works), coinBtn (http/2-guardians/dup/valid/blank), XSS title, double-gen. Local 38/39 PASS; sole fail onchain fetch blocked by headless proxy (ERR_TUNNEL) — same app-format eth_call via Node both RPCs returned 1, CORS * verified. Live Pages: curl 200, md5 identical to local pre-fix index; headless live load proxy-blocked, parent browser verify after upload.
+Bugs fixed: empty price/royalty silently Number('')=0 draft -> now rejected; onchain single-RPC generic fail -> fallback rpc.xlayer.tech + xlayerrpc.okx.com, chain196 check each, clear retry message. Bundle rebuilt, unslop detector 0.
