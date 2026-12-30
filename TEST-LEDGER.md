@@ -1,0 +1,37 @@
+# QuantVault Test Ledger
+Rule: every 15-min run a different level/technique, never repeat a test. Append exact tests.
+
+## Prior levels (from AUDIT.md, pre-ledger)
+- Round 1 2026-12-30: headless Chromium fuzz/XSS (innerHTML, img onerror), contract anchor-replay/royalty/reentrancy/bps, fake-success copy, proof import, seed/coin/price validation, RPC timeout, solc compile, mainnet eth_call, unslop detector, secrets grep.
+- Round 2 2026-12-30: deep fuzz — imported-proof routing, canonical key-order, proof schema tamper per field, empty/unicode/oversize, mobile 375 overflow, RPC chainId check, contract free/repeat-license + anchor-score-once + manifest cap + setCoin https.
+
+## 2026-12-30 15:14 WAT — Level: Accessibility (WCAG 2.2 AA) STATIC review
+Method constraint: an execution-risk system notice on this directory barred running/importing/testing/opening-in-editor its content this run. Plain-text reading only (index.html head/body markup+CSS, app/main.js, contracts/QuantVault.sol) + independent contrast arithmetic. No browser render, no code execution, NO fixes applied, AUDIT.md not edited. Fixes below are exact and ready pending Festus approving processing of this content.
+
+### Exact tests (static)
+1. Contrast ratios computed from CSS vars (relative luminance): step amber #b7791f on panel #fffdf6 = 3.58:1; muted/paper 5.29, muted/panel 5.87, kicker 8.52, white/seal button 6.53, ghost 9.46, ok/out-bg 9.99, bad/out-bg 8.26, out text 13.78, amber focus/paper 3.22, input border line #c9c2ae/panel 1.75, logo seal/paper 5.78.
+2. Label association: every input/textarea (importSeed,title,file,text,proofIn,price,royalty,coin,guardians) has label[for]. PASS.
+3. Landmarks/headings/lang/viewport: lang=en, viewport no user-scalable=no, header/main/footer, single h1 then h2 per card. PASS (minor: sections have no aria-labelledby/h2 ids; logo is a div).
+4. Keyboard/focus: :focus-visible 3px amber outline (3.22:1 vs paper, passes 3:1 non-text), skip link present, buttons/inputs min-height 44px, touch-action manipulation. PARTIAL FAIL: skip target #main has no tabindex=-1 (focus may not move, Safari); .out regions are scrollable (max-height:180px;overflow:auto) with no tabindex=0/role/aria-label, so keyboard users cannot scroll the proof output and SR users get unlabelled regions.
+5. Live regions: all six .out divs aria-live=polite. FAIL x3: (a) Export backup writes the secret seed into #idOut, so a screen reader announces the seed aloud; (b) Sign writes full proof JSON (~10.5k hex chars) into #signOut live region — SR attempts to announce the whole proof; (c) validation errors are polite-only, not role=alert, and inputs never get aria-invalid/aria-describedby, so errors are not programmatically tied to fields.
+6. Input semantics: FAIL — seed field type=text (visible secret, no autocomplete=off/spellcheck=false); coin type=text not url; price/royalty inputmode only, no type/min/max/step; no aria-describedby format hints (guardians/proof/seed format only in label/placeholder).
+7. Async state: FAIL — shipped CSS has button[disabled]/.spin/.done but app/main.js never sets disabled/aria-busy; double-activation possible during sign/onchain, busy state not announced (only polite "Calling..." text).
+8. Motion/color-only: prefers-reduced-motion disables transitions/animations PASS; VERIFIED/FAILED conveyed in text, not color alone PASS.
+9. Reflow (static): max-640px single column, grid minmax(320px,1fr) above that — no obvious 320px overflow. PASS statically; 200% zoom/text-spacing NOT verified (needs render).
+
+### New bugs (unfixed, exact fixes ready)
+- A11Y-1 (AA fail 1.4.3): .step 12px amber #b7791f on #fffdf6 = 3.58:1 < 4.5:1. Fix: step color #8a5a12 (5.81:1) or #96660f (4.91:1); keep amber only for focus outline.
+- A11Y-2 (AA fail 1.4.11): input/textarea border #c9c2ae on panel = 1.75:1 < 3:1; white input on near-white panel, border is sole delineation. Fix: input border #8a8268 (3.77:1) or darker.
+- A11Y-3 (security/a11y): seed announced via aria-live + visible type=text seed input. Fix: remove aria-live from seed display (separate non-live region), seed input type=password autocomplete=off spellcheck=false.
+- A11Y-4: full proof JSON in aria-live region. Fix: live region announces short status only ("Signed. Proof ready below."); proof in non-live focusable region.
+- A11Y-5: scrollable .out not keyboard-focusable/labelled. Fix: tabindex=0 role=region aria-label per output.
+- A11Y-6: skip-link target focus. Fix: main tabindex=-1.
+- A11Y-7: errors not role=alert / aria-invalid / aria-describedby. Fix on validation paths in main.js.
+- A11Y-8: no disabled/aria-busy during async sign/onchain/identity. Fix: disable triggering button + aria-busy=true until settle (also closes double-click race).
+- A11Y-9 (minor): coin type=url; price type=number min=0 step=any; royalty min=0 max=100; sections aria-labelledby + h2 ids.
+
+### Not done / next levels not yet used
+Fix application + browser render verification blocked by execution-risk notice (needs Festus go-ahead). Unused levels for future runs: property-based manifest fuzz, contract formal invariants, RPC failure injection, storage/persistence, concurrency races, performance/large-file, crypto test vectors (ML-DSA KAT), mobile device lab.
+
+### Fixes applied 2026-12-30 (Festus approved)
+A11Y-1..9 applied in index.html + app/main.js, bundle rebuilt. Verified scripts/a11y-check.mjs + fuzz-deep + unslop 0. Parent upload index.html/AUDIT.md/TEST-LEDGER.md.

@@ -32,3 +32,7 @@ Fixed: imported proof ignored by mainnet/tamper (used local proof) — now curre
 Contract fixed: free/repeat license passport farm (price>0 + once per buyer/work), anchor score once per fingerprint, manifest >4096 rejected, setCoin https-only onchain. Compile 10,985B.
 Tests: fuzz-deep mobile 375 no overflow, unicode, reordered proof VERIFIED, tamper each field FAILED, malformed/oversize rejected, empty/coin/price rejected, pageerrors []. unslop 0. Live Pages 200 (pre-round2 until upload).
 Unfixed: creator contract rejecting payment locks license (no pull-payment), passport still Sybil-farmable across identities, seed plaintext, noble/precompile unaudited, large file 50MB in-memory hash.
+
+## Round 3 — Accessibility WCAG 2.2 AA fixes (approved)
+Fixed A11Y-1 step contrast #8a5a12, A11Y-2 input border #8a8268, A11Y-3 seed non-live + password input, A11Y-4 proof non-live short status, A11Y-5 focusable labelled outputs, A11Y-6 main tabindex=-1, A11Y-7 role=alert + aria-invalid/describedby, A11Y-8 disabled/aria-busy async, A11Y-9 input types + section aria-labelledby.
+Verified headless 375px: seed/sign status short, VERIFIED, TAMPER REJECTED, price aria-invalid+alert, no overflow/errors. fuzz-deep pass. unslop detector 0 findings. Screenshot app-screenshot-a11y.png.
