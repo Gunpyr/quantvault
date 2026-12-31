@@ -1,6 +1,7 @@
 {
  "name": "QuantVault",
  "short_name": "QuantVault",
+ "id": ".",
  "description": "Sign your work with a post-quantum ML-DSA-65 identity and verify it on X Layer mainnet.",
  "start_url": ".",
  "scope": ".",
@@ -11,12 +12,29 @@
   {
    "src": "assets/icon-192.png",
    "sizes": "192x192",
-   "type": "image/png"
+   "type": "image/png",
+   "purpose": "any"
   },
   {
    "src": "assets/icon-512.png",
    "sizes": "512x512",
-   "type": "image/png"
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "assets/icon-maskable-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "maskable"
+  }
+ ],
+ "screenshots": [
+  {
+   "src": "app-screenshot-mobile.png",
+   "sizes": "390x844",
+   "type": "image/png",
+   "form_factor": "narrow",
+   "label": "QuantVault on a phone: generate an identity, seal work, verify it"
   }
  ]
 }

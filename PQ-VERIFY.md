@@ -8,7 +8,7 @@ Read-only eth_call/eth_estimateGas, no spending. Vectors generated @noble/post-q
 | Mainnet 196 | xlayerrpc.okx.com | 196 | 79,867,288+ | 1 | 0 | 0 | 1 | 0 |
 | Testnet 1952 | testrpc.xlayer.tech/terigon | 0x7a0=1952 | 50,177,528 | 1 | 0 | 0 | 1 | 0 |
 
-Precompiles: ML-DSA-65 0x786c617965720000000000000000000000000100, SLH-DSA-SHA2-128s 0x...0101. Output always 32B 1/0, never empty = precompile present both chains. Tampered correctly 0.
+Precompiles: ML-DSA-65 0x786c617965720000000000000000000000000100, SLH-DSA-SHA2-128s 0x786c617965720000000000000000000000000101. Output always 32B 1/0, never empty = precompile present both chains. Tampered correctly 0.
 
 Gas estimate (direct call incl intrinsic+calldata): ML valid 234,867; SLH valid 340,681; ML empty 30,350; SLH empty 51,392. Identical mainnet/testnet. Note higher than research estimate (calldata-heavy); at ~0.02gwei ≈0.0000047 OKB ML, negligible.
 

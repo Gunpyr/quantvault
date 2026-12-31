@@ -37,23 +37,24 @@ QuantVault has two identities that can be lost independently:
 
 Rotation should let 2-of-3 guardians move the *account-level* bindings
 (creator address for future anchors, coin, guardians, passport score) to a
-new EVM account, and record a signed-by-guardians link from the old PQ
+new EVM account, and record a guardian-asserted link from the old PQ
 fingerprint to a new one. It cannot recover the old PQ seed — nobody can —
 and must never claim to.
 
-## Shipped v2 surface (design record)
+## Shipped v2 surface (as deployed; deviations above apply)
 
 ```solidity
-struct Rotation { address newAccount; bytes32 newFingerprint; uint64 eta; uint8 approvals; bool done; }
+struct Rotation { address newAccount; uint64 eta; uint8 approvals;
+    address proposer; address approver; bytes32 oldFingerprint; bytes32 newFingerprint; }
 mapping(address => Rotation) public pendingRotation; // keyed by old account
-mapping(address => mapping(address => bool)) public rotationApprovedBy;
+// no rotationApprovedBy mapping and no RotationApproved event in shipped v2
 
 event RotationProposed(address indexed oldAccount, address newAccount, bytes32 newFingerprint, uint64 eta);
-event RotationApproved(address indexed oldAccount, address guardian, uint8 approvals);
 event RotationCancelled(address indexed oldAccount);
 event RotationExecuted(address indexed oldAccount, address newAccount, bytes32 newFingerprint);
 
-function proposeRotation(address oldAccount, address newAccount, bytes32 newFingerprint) external; // guardian only
+function proposeRotation(address oldAccount, address newAccount,
+    bytes32 oldFingerprint, bytes32 newFingerprint) external; // guardian only
 function approveRotation(address oldAccount) external;   // other guardians
 function cancelRotation() external;                       // old account itself, any time before eta
 function executeRotation(address oldAccount) external;    // anyone, after eta + 2 approvals

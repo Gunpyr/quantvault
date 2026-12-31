@@ -35,11 +35,11 @@ quantum-resistant identity.
 
 1. **PQ identity** — generate an ML-DSA-65 keypair in-browser
    (public key 1,952 bytes, signature 3,309 bytes), with fingerprint
-   (`qv1_...`), seed backup export, copy, print, and restore.
+   (`qv1_...`), seed backup export, copy, browser-printable output, and restore.
 2. **Sign work** — seal text or a file (up to 50 MB; drag-drop and paste a
    file work too). The app hashes the content (SHA-256) and signs a manifest
    (title, hash, size, time) into a portable proof JSON you can
-   copy, share, or print.
+   copy, share, or browser-print.
 3. **Verify provenance** — paste anyone's proof JSON and verify it locally.
    The result names the signer fingerprint and the exact work sealed.
    A tamper test shows a changed proof being rejected.
@@ -50,8 +50,10 @@ quantum-resistant identity.
    196, anchor a sealed work (`anchor`, trusted block timestamp), buy a
    license by work ID (`license`, exact price read from the contract), read
    your onchain passport score, and register creator coin + three guardian
-   addresses (`setCoin` / `setGuardians`). License/anchor lookups check v2
-   first, then v1. Every send is simulated with
+   addresses (`setCoin` / `setGuardians`). License/anchor lookups check both
+   contracts: if a work was anchored on both, the conflict is shown and the
+   earliest anchor wins (anchoring is permissionless, so a later anchor may
+   be a copy). Every send is simulated with
    `eth_call`, gas-estimated, shown as a preview and confirmed in the app
    before the wallet is asked; a reverting call never reaches the wallet.
 6. **Encrypted seed backup** — scrypt (N=2^17) + AES-256-GCM passphrase
@@ -61,15 +63,19 @@ quantum-resistant identity.
    moving your account bindings (passport score, creator coin, guardians)
    to a new account, with a 48-hour timelock, owner veto any time before
    execution, per-guardian 7-day proposal cooldown, and an optional
-   guardian-asserted fingerprint successor link. Old anchored works then
-   pay the new account. It cannot recover a lost PQ seed.
-8. **Trusted anchor timestamp** — check any proof against the contract: if
-   anchored, the app reports the `Anchored` event's block time, clearly
-   separated from the proof's self-asserted signed time.
+   guardian-asserted fingerprint successor link. Old v2-anchored works then
+   pay the new account (v1 works still pay their original creator on v1). It cannot recover a lost PQ seed.
+8. **Trusted anchor timestamp** — check any proof against both contracts: if
+   anchored, the app reports the earliest `Anchored` event's block time
+   (event logs are identity-checked and scanned in 100-block chunks from the
+   deployment blocks, the RPC range cap), clearly separated from the proof's
+   self-asserted signed time. A work anchored on both contracts shows both
+   anchors with a conflict warning.
 
 The app is installable and works offline after first load (service worker
-precaches the app shell only — your seed and proofs are never networked or
-cached). Identity and proofs live in memory only: nothing is written to
+precaches the app shell only — your seed is never networked or cached;
+a proof is sent to the X Layer RPC only when you click Verify on
+mainnet, and anchoring publishes it onchain). Identity and proofs live in memory only: nothing is written to
 localStorage, cookies, or IndexedDB, and the app warns you before you close
 the tab with an unexported seed.
 
@@ -78,7 +84,7 @@ the tab with an unexported seed.
 1. Open https://gunpyr.github.io/quantvault/
 2. Click **Generate identity**, then **Sign work** on any text or file.
 3. Click **Verify proof** — it should report VERIFIED with your fingerprint.
-4. Click **Tamper test** — the altered proof must be rejected.
+4. Click **Run tamper test** — the altered proof must be rejected.
 5. Click **Verify on mainnet** — X Layer chain 196's ML-DSA-65 precompile
    should return `1` for your proof.
 6. To check someone else's work, paste their proof JSON into the import box
@@ -149,7 +155,7 @@ second RPC instead of being reported as a verdict.
     signature and false for a tampered manifest; anchored work id
     `0x91d5861bdec4d4e34e825fa9aaa3cfc085978143905886219fe2174e67e6164a`,
     passport score 25)
-  - The app now sends real transactions to it (anchor / license / setCoin /
+  - The app sends real transactions to v2 (below), and reads/licenses v1 works (anchor / license / setCoin /
     setGuardians) through the user's own wallet, each simulated and
     previewed first. No transaction has been sent from the app yet in
     testing — wiring is verified against a stubbed wallet/RPC.
@@ -166,8 +172,9 @@ second RPC instead of being reported as a verdict.
     the deployer balance after deployment covers no further transaction,
     so the first v2 anchor will be a user's.
   - V1 state did not migrate. V1 anchors/licenses/scores stay on v1; the
-    app checks v2 first, then v1, for license and anchor-timestamp lookups,
-    and shows both passport scores. New anchors, coin and guardians go to v2.
+    app checks both contracts for license and anchor-timestamp lookups
+    (earliest anchor wins, conflicts shown), and shows both passport scores
+    plus their total. New anchors, coin and guardians go to v2.
   - Two colluding/compromised guardians can rotate an account whose owner
     never vetoes within 48 hours. That is inherent to social recovery:
     pick guardians you trust. The fingerprint successor link is
@@ -177,6 +184,11 @@ second RPC instead of being reported as a verdict.
     internal (read them from `CoinSet`/`GuardiansSet`/`Licensed` events),
     has no approval event (read `pendingRotation`), and `setCoin` enforces
     https prefix + length onchain while the app validates the full URL.
+- **Anchor before sharing a proof widely.** The signature binds the
+  manifest, not the anchoring EVM account: anyone holding a proof could
+  anchor it first under their own account, and the creator's later anchor
+  would revert. Anchoring proves this PQ key signed this manifest, not
+  that the anchoring account is the creator.
 - **Passport score is gameable.** It is a v1 reputation signal, not proof of
   identity; anchoring proves a signature, not authorship, truth, or
   originality, and a copier could anchor a stolen manifest first.
@@ -188,7 +200,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 23 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 27 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -224,18 +236,46 @@ Highlights:
   plus registration field audit; stale pre-deploy app copy fixed.
 - Round 21: roadmap wiring — stubbed wallet/RPC anchor/license/passport/
   coin/guardians with simulation + preview + cancel paths, exact decimal
-  price parsing, encrypted backup roundtrip, anchor timestamp lookup, 22/22.
+  price parsing, encrypted backup roundtrip, anchor timestamp lookup, 26/26.
 - Round 22: forced-colors / zoom reflow / text-spacing, 19/19.
 - Round 23: guardian rotation v2 — local-EVM adversarial suite 86/86
   (timelock boundary, owner veto, replacement reset, cooldown, guardian-set
   veto, third-approval cap, fingerprint squatting, rotation cycle,
   non-fresh new account, reentrant execute during license payment), app
   rotation UI stubbed-wallet checks, mainnet deploy + `eth_call` checks.
+- Round 24: wallet-provider failure injection, 23/23 — chain/account flips,
+  malformed hash/receipt/estimate, revert fallback-shopping all fixed.
+- Round 25: audit everything — every file, all 26 buttons, v1/v2 contracts
+  (onchain bytecode byte-identical, live precompile true/false), docs/links,
+  registration draft, demo/logo, live repo/Pages vs reality. Fixed Step 4
+  v1-address copy, silently-dead buttons during async ops, coin+guardians
+  partial-success reporting, stale docs. Residuals: anchor claim is
+  front-runnable if a proof is shared before anchoring (signature binds the
+  manifest, not the anchoring account); passport score is Sybil-farmable;
+  demo video (Dec 30) predates wallet/rotation UI.
+
+- Round 26: swarm overload — six parallel adversarial levels (anchor
+  timestamp/getLogs, contract gas/ABI, docs/links, encrypted backup,
+  soak/memory, service-worker/dialog) then a fix pass. Both-contract anchor
+  lookup with earliest-wins and conflict warning, strict log/block/tuple
+  validation, 100-block chunked event scan, RPC timeouts and revert
+  decoding, in-app Cancel-default confirm dialog, SW cache scoping and
+  network-first navigation, encrypted-backup strict shape/lengths and
+  passphrase strength. Exact counts in `TEST-LEDGER.md` Round 26.
+
+- Round 27: cross-implementation proof interop, 23/23 — the proof format
+  was undocumented, so "verify anywhere" only meant "in this app". Now
+  [`PROOF-FORMAT.md`](PROOF-FORMAT.md) specifies the manifest, canonical
+  signed bytes, and legacy encoding, and
+  `node scripts/verify-proof.mjs proof.json [file]` verifies a proof
+  (and content match) without the app. Python canonicalisation is
+  byte-identical to the app's for hostile titles (with `ensure_ascii=False`;
+  the Python default silently breaks non-ASCII titles).
 
 Every button and feature has also been click-tested valid and invalid
-(38/39 first pass; the one failure was the VM's proxy blocking the live RPC
-fetch, since verified live in a real browser: Generate, Sign, then
-"MAINNET VERIFIED: X Layer chain 196 ML-DSA-65 precompile returned 1").
+(27/27 buttons wired in the current UI; live Generate, Sign, then
+"MAINNET VERIFIED: X Layer chain 196 ML-DSA-65 precompile returned 1"
+verified in a real browser).
 
 ## Run the checks
 
@@ -259,7 +299,7 @@ worker version + footer build stamp, or the cached shell serves a stale build.
    contract, deploy tx and genesis anchor are linked in Honest status above.
 2. ~~Wire the app's license/passport/coin/guardian sections to the deployed
    contract (wallet connect, real transactions)~~ — done 2026-12-31;
-   simulated + previewed sends, stubbed-wallet verified (22/22).
+   simulated + previewed sends, stubbed-wallet verified (26/26).
 3. ~~Guardian key-rotation execution (2-of-3 recovery that actually
    rotates)~~ — done 2026-12-31; v2 deployed, app wired, design and
    residuals in `GUARDIAN-ROTATION.md`.

@@ -1,14 +1,46 @@
-// QuantVault offline shell. Caches ONLY the app shell; seed/proof are never
-// networked, so nothing secret can enter this cache. Bump VERSION per build.
-const VERSION='quantvault-2026-12-31-guardian-rotation-v2';
+// QuantVault offline shell. Caches ONLY the app shell; the seed is never
+// networked, so nothing secret can enter this cache. Bump VERSION per build
+// (keep in step with the index.html footer build stamp).
+const VERSION='quantvault-2026-12-31-swarm-overload';
 const SHELL=['./','index.html','manifest.webmanifest','assets/icon-192.png','assets/icon-512.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(VERSION).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==VERSION).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
+const SHELL_PATHS=new Set(SHELL.map(s=>new URL(s,self.registration.scope).pathname));
+self.addEventListener('install',e=>{
+  // cache:'reload' bypasses the HTTP cache: otherwise a fresh VERSION cache
+  // can be populated with the OLD index and the bump changes nothing.
+  e.waitUntil(caches.open(VERSION)
+    .then(c=>c.addAll(SHELL.map(u=>new Request(u,{cache:'reload'}))))
+    .then(()=>self.skipWaiting()))});
+self.addEventListener('activate',e=>{
+  // Cache Storage is origin-wide: delete only our own old versions, never a
+  // sibling project's cache on the same origin.
+  e.waitUntil(caches.keys()
+    .then(ks=>Promise.all(ks.filter(k=>k.startsWith('quantvault-')&&k!==VERSION)
+      .map(k=>caches.delete(k))))
+    .then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET'||u.origin!==self.location.origin)return; // RPC POSTs go straight to network
-  e.respondWith(caches.match(e.request,{ignoreSearch:true}).then(hit=>hit||fetch(e.request).then(r=>{
-    if(r.ok&&SHELL.some(s=>u.pathname.endsWith(s.replace('./','/'))||u.pathname.endsWith('/'))){const c=r.clone();caches.open(VERSION).then(cc=>cc.put(e.request,c))}
-    return r;
-  }).catch(()=>caches.match('index.html'))));
+  const shellCache=()=>caches.open(VERSION);
+  if(e.request.mode==='navigate'){
+    // Network-first for navigations so a deploy reaches users even if the
+    // VERSION bump was forgotten; cache is the offline fallback. Query-string
+    // navigations are never written back (no query poisoning of the shell).
+    e.respondWith(fetch(e.request).then(r=>{
+      if(r.ok&&SHELL_PATHS.has(u.pathname)&&!u.search){
+        const c=r.clone();
+        e.waitUntil(shellCache().then(cc=>cc.put(u.origin+u.pathname,c)))}
+      return r;
+    }).catch(()=>shellCache().then(c=>c.match('index.html',{ignoreSearch:true}))
+      .then(hit=>hit||Response.error())));
+    return}
+  e.respondWith(shellCache()
+    .then(c=>c.match(e.request,{ignoreSearch:true}))
+    .then(hit=>hit||fetch(e.request).then(r=>{
+      // Runtime-cache exact shell paths only, under the canonical query-free
+      // URL. Suffix matches froze fakeindex.html / any directory cache-first.
+      if(r.ok&&SHELL_PATHS.has(u.pathname)){
+        const c=r.clone();
+        e.waitUntil(shellCache().then(cc=>cc.put(u.origin+u.pathname,c)))}
+      return r;
+    }).catch(()=>Response.error()))); // non-navigation failures stay failures, never 200 HTML
 });

@@ -17,5 +17,6 @@
     "gasUsed": "1348217",
     "date": "2026-12-31T08:16:51.718Z",
     "compiler": "solc 0.8.39, optimizer runs=1, viaIR, metadata bytecodeHash none"
-  }
+  },
+  "compiler": "solc 0.8.39, optimizer runs=200"
 }
