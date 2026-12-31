@@ -57,7 +57,10 @@ quantum-resistant identity.
    `eth_call`, gas-estimated, shown as a preview and confirmed in the app
    before the wallet is asked; a reverting call never reaches the wallet.
 6. **Encrypted seed backup** — scrypt (N=2^17) + AES-256-GCM passphrase
-   backup export/restore, alongside the plaintext export. No reset if the
+   backup export/restore, alongside the plaintext export. The KDF runs in
+   a same-origin worker (`scrypt-worker.js`, main-thread fallback) so the
+   page does not freeze, and malformed-backup rejections burn a dummy
+   scrypt so their timing matches a wrong passphrase. No reset if the
    passphrase is forgotten.
 7. **Guardian recovery rotation (v2)** — 2 of 3 guardians propose/approve
    moving your account bindings (passport score, creator coin, guardians)
@@ -68,12 +71,15 @@ quantum-resistant identity.
 8. **Trusted anchor timestamp** — check any proof against both contracts: if
    anchored, the app reports the earliest `Anchored` event's block time
    (event logs are identity-checked and scanned in 100-block chunks from the
-   deployment blocks, the RPC range cap), clearly separated from the proof's
+   deployment blocks, the RPC range cap, with no scan cap — the full range
+   is searched, ends first, with progress shown), clearly separated from the proof's
    self-asserted signed time. A work anchored on both contracts shows both
    anchors with a conflict warning.
 
-The app is installable and works offline after first load (service worker
-precaches the app shell only — your seed is never networked or cached;
+The app is installable and works offline after first load: Chromium
+shows an in-app **Install app** button when it offers installation, and
+iOS uses Add to Home Screen (apple-touch-icon + capable metas). The
+service worker precaches the app shell only — your seed is never networked or cached;
 a proof is sent to the X Layer RPC only when you click Verify on
 mainnet, and anchoring publishes it onchain). Identity and proofs live in memory only: nothing is written to
 localStorage, cookies, or IndexedDB, and the app warns you before you close
@@ -104,7 +110,9 @@ Browser (single-file app, no backend)
         v
 X Layer mainnet (196)
   ML-DSA-65 precompile  0x786C617965720000000000000000000000000100
-  RPCs                  rpc.xlayer.tech, xlayerrpc.okx.com (fallback)
+  RPCs                  rpc.xlayer.tech + xlayerrpc.okx.com (quorum: both
+                        asked, disagreement fails closed, single-source
+                        answers are labelled as such)
         |
         |  deployed contract below
         v
@@ -184,14 +192,29 @@ second RPC instead of being reported as a verdict.
     internal (read them from `CoinSet`/`GuardiansSet`/`Licensed` events),
     has no approval event (read `pendingRotation`), and `setCoin` enforces
     https prefix + length onchain while the app validates the full URL.
-- **Anchor before sharing a proof widely.** The signature binds the
+- **V3 contract built and tested, NOT deployed.** `contracts/QuantVaultV3.sol`
+  fixes the v2 residuals: PQ-signed anchor claim binding account +
+  fingerprint + terms (a proof-sharer cannot front-run), passport score
+  only from paid licenses backed by a 5% locked fee with diminishing
+  per-buyer points and caps (anchoring earns nothing), pull payments (a
+  rejecting payee cannot brick a license), and rotation guards against
+  already-rotated accounts, cycles and old-account anchoring. Local-EVM
+  adversarial suite 93/93 (`scripts/quantvault-v3.mjs`). Deployment is
+  gated on the burner balance: live estimate 1,602,680 gas =
+  0.0000320536 OKB, burner holds 0.0000003810 OKB, exact shortfall
+  0.0000316727 OKB (2026-12-31). Until it is funded and deployed the app
+  stays on v2; full design, numbers and deploy-time app wiring in
+  [`V3.md`](V3.md).
+- **Anchor before sharing a proof widely (v1/v2).** The signature binds the
   manifest, not the anchoring EVM account: anyone holding a proof could
   anchor it first under their own account, and the creator's later anchor
   would revert. Anchoring proves this PQ key signed this manifest, not
-  that the anchoring account is the creator.
-- **Passport score is gameable.** It is a v1 reputation signal, not proof of
-  identity; anchoring proves a signature, not authorship, truth, or
-  originality, and a copier could anchor a stolen manifest first.
+  that the anchoring account is the creator. V3 (above) closes this once
+  deployed.
+- **Passport score is gameable (v1/v2).** It is a reputation signal, not
+  proof of identity; anchoring proves a signature, not authorship, truth,
+  or originality, and a copier could anchor a stolen manifest first. V3
+  makes score cost-backed once deployed.
 - **Seed backup:** plaintext export still exists (whoever holds it holds
   the identity); encrypted passphrase backup (scrypt + AES-256-GCM) is now
   offered and preferred. A weak passphrase is the weak point; no passkey yet.
@@ -200,7 +223,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 27 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 30 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -262,6 +285,21 @@ Highlights:
   decoding, in-app Cancel-default confirm dialog, SW cache scoping and
   network-first navigation, encrypted-backup strict shape/lengths and
   passphrase strength. Exact counts in `TEST-LEDGER.md` Round 26.
+- Round 27: cross-implementation proof interop, 23/23 — `PROOF-FORMAT.md`
+  spec + independent CLI verifier (`scripts/verify-proof.mjs`); Python
+  canonicalisation pitfalls documented.
+- Round 28: V3 contract residuals, 93/93 local EVM — claim-signature anchor
+  binding, cost-backed passport, pull payments, rotation edges. Built and
+  tested, NOT deployed (burner shortfall recorded in `V3.md`).
+- Round 29: keyboard-only full journey, 41/41 — skip link, full Tab order,
+  Space/Enter activation, dialog trap; confirm preview made
+  keyboard-scrollable and post-send focus lands on the output region.
+- Round 30: install gaps, 23/23 — apple-touch-icon (180x180) and
+  apple-mobile-web-app-capable metas for iOS Add to Home Screen, in-app
+  Install button driven by `beforeinstallprompt` (single-use event,
+  dismissal/appinstalled handled), maskable + touch icons in the service
+  worker precache. Chromium CDP reports no installability errors and a
+  real `beforeinstallprompt` fires; Firefox/WebKitGTK verified too.
 
 - Round 27: cross-implementation proof interop, 23/23 — the proof format
   was undocumented, so "verify anywhere" only meant "in this app". Now
@@ -272,8 +310,24 @@ Highlights:
   byte-identical to the app's for hostile titles (with `ensure_ascii=False`;
   the Python default silently breaks non-ASCII titles).
 
+- Round 28: V3 residuals fix — anchor claim binding, anti-Sybil passport,
+  pull payments, rotation edges; local-EVM adversarial 93/93 with a toy
+  PQ verifier etching the precompile so binding failures are real
+  reverts. Not deployed: burner shortfall measured live at exactly
+  0.0000316727 OKB; see [`V3.md`](V3.md).
+
+- Round 29: non-contract residuals — lying-RPC quorum (both endpoints
+  compared on every read and on the precompile verdict; disagreement
+  fails closed, one-down degrades to labelled single-source), uncapped
+  getLogs anchor scan (middle-range anchors found, progress shown),
+  scrypt worker + timing-equalised backup rejection, hanging-wallet
+  wait explanation (lock held, no double-send), all-buttons check
+  rewritten (29/29 buttons, offline stubs, nonzero exit on failure),
+  property-fuzz now extracts shipped `parseTime`/`verifiedMsg` instead
+  of a drifted replica. Build is `node scripts/build.mjs`.
+
 Every button and feature has also been click-tested valid and invalid
-(27/27 buttons wired in the current UI; live Generate, Sign, then
+(28 app buttons + 2 dialog buttons wired in the current UI; live Generate, Sign, then
 "MAINNET VERIFIED: X Layer chain 196 ML-DSA-65 precompile returned 1"
 verified in a real browser).
 
@@ -285,13 +339,16 @@ node scripts/verify-all.mjs      # compile + local verify + mainnet probe
 node scripts/fuzz-deep.mjs       # deep fuzz regression
 node scripts/crypto-kat.mjs      # ML-DSA-65 Wycheproof vectors
 node scripts/contract-invariants.mjs  # local-EVM contract invariants
+node scripts/quantvault-v3.mjs        # V3 adversarial suite, 93/93 (not deployed)
+node scripts/deploy-v3-mainnet.mjs    # V3 deploy check-only: balance/gas/shortfall
 ```
 
 More suites live in `scripts/` (accessibility, concurrency, RPC injection,
 mobile, CSP, supply-chain, i18n, file-input, print/share, offline).
-Note: any bundle/style edit changes the CSP hash in `index.html` — rerun
-`node scripts/csp-embedding.mjs` after rebuilding, and bump the service
-worker version + footer build stamp, or the cached shell serves a stale build.
+Note: rebuild with `node scripts/build.mjs [stamp]` — it rebundles,
+reinlines, regenerates the CSP hashes, and keeps the service-worker
+version + footer build stamp in step. Then rerun
+`node scripts/csp-embedding.mjs`.
 
 ## Roadmap
 

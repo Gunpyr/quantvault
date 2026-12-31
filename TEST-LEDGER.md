@@ -248,3 +248,85 @@ Regression: supply-chain 40/40, csp-embedding 20/20, roadmap-wiring 26/26, walle
 Deferred/residual: encrypted timing + scrypt Worker; lying-RPC trust; getLogs scan cap 2000 chunks (deployment/head ends); wallet-prompt hang; live GitHub/Pages lag until parent uploads.
 
 Docs-links exact: PASS 251 FAIL 9 WARN 3 UNREACHABLE 6; all 9 fails are live GitHub/Pages lag vs local (build stamp, byte length, 7 raw files), cleared only by parent upload. Local-only claims all pass.
+
+## 2026-12-31 — Level: V3 contract residuals adversarial (scripts/quantvault-v3.mjs)
+Local EVM, ML-DSA precompile etched with toy verifier (sig[0:32] ==
+keccak256(pk||msg)) so claim-binding failures are real reverts. PASS 93
+FAIL 0, compile 0 warnings, 7,101 deployed bytes.
+Exact tests: legit anchor binding + fingerprintAccount + 0 anchor score;
+sharer own-key claim, copied calldata, claim replay across manifest/
+contract/chain/account/price/royalty, bad manifest sig, fingerprint rebind
+with valid claim, second work same fingerprint, re-anchor, 5-identity anchor
+farm score 0, bad bps, short pk, empty manifest; free/tiny license 0 points,
+Licensed event paid/royalty/fee/points exact, pending 95%, double/underpay/
+nonexistent/self license, distinct buyers +10 each, diminishing 5/2/1/0,
+points scale with fee, per-work cap 200 at 25 buyers, contract balance =
+pending + locked fees; rejecting creator license not bricked, withdraw
+revert intact then exact, third-party withdraw pays payee, NoPending,
+rejecting buyer excess pull, reentrant withdraw once; rotation A->B->C
+score/pending move, old anchor/coin/guardians lockout, already-rotated old
+propose, cycles B->A/C->A/C->B, successor anchor same fingerprint, self-
+license old/new, terminal credit, excess on rotated buyer withdraws to
+successor; execute-recheck (new rotates during timelock => revert, veto,
+repropose); timelock eta-1, 1-approval, approval cap, veto, cooldown,
+setGuardians veto; 20-rotation chain currentAccountOf/license/anchor at
+terminal; diminishing persists across rotation, pre-rotation claim replay
+fails, free-excess pull, huge price 2^200 royalty/fee exact points capped,
+withdraw zero-address NoPending; non-fresh target score/pending add,
+fingerprint successor link recorded.
+Deploy gate (live, read-only): burner 0.000000380950547172 OKB, gasPrice
+20,000,001 wei, estimate 1,602,680 gas = 0.00003205360160268 OKB, exact
+shortfall 0.000031672651055508 OKB. NOT deployed, app not wired to V3,
+deployment.json unchanged; see V3.md.
+
+## 2026-12-31 Round 29 non-contract residuals
+Fixes: RPC quorum both-endpoints compared (precompile verdict too),
+getLogs scan cap removed (middle-range), scrypt worker + dummy-scrypt
+timing, hanging-wallet wait explanation, all-buttons rewritten,
+property-fuzz shipped-code extraction, scripts/build.mjs. Detail in
+AUDIT.md Round 29. Live read-only probes: both RPCs cap eth_getLogs at
+100 blocks ("block range greater than 100 max"), batch cap ~10 calls.
+Exact: all-buttons 70/70 (29/29 buttons, coverage gate); property-fuzz
+674/674 (shipped parseTime/verifiedMsg); rpc-failure 25/25 (lying
+1-vs-0 disagreement fails closed, hang grace 2.8s); swarm-anchor 57/57
+(middle-range +105k of 210k found, lying omission/works disagreement,
+single-source warning); swarm-encrypted 137/137 (timing wrongPass
+1200ms badB64 1114ms badHeader 1180ms correct 1708ms; heartbeat gap
+78ms, eval latency 1ms with worker); wallet-failure 27/27 (hanging
+send/connect wait explained at 5s, lock held, completes once);
+swarm-soak 28/28 (rpc-hang recovers 15.5s parallel, wallet-hang status
+explains, SW cache 6 entries); swarm-sw-dialog 51/51 +1 SKIP (no
+Xvfb in this run; shell 6 entries); concurrency 15/15 (auto-confirm +
+quorum fetch count + coin lock; was stale post-dialog); roadmap 26/26,
+license 34/34, guardian 86/86, supply-chain 43/43 (worker bundle
+reproducible), csp 20/20, offline 11/11, fuzz-deep errors [],
+docs-links --no-http 240/0 warn 4, unslop detector 0. Bundle rebuilt
+via scripts/build.mjs residuals-fix, CSP hashes regenerated, sw
+VERSION + footer stamp in step. No deploy/spend/register/post, no
+contract changes. Upload: index.html, scrypt-worker.js (new, required
+beside index.html for worker; fallback if absent), sw.js, app/main.js,
+app/bundle.js, app/scrypt-worker.js, README.md, AUDIT.md,
+TEST-LEDGER.md, scripts/build.mjs, scripts/all-buttons-check.mjs,
+scripts/property-fuzz.mjs, scripts/rpc-failure-injection.mjs,
+scripts/wallet-failure-injection.mjs, scripts/swarm-anchor-timestamp.mjs,
+scripts/swarm-encrypted-backup.mjs, scripts/swarm-sw-dialog.mjs,
+scripts/swarm-soak-memory.mjs, scripts/swarm-docs-links.mjs,
+scripts/roadmap-wiring.mjs, scripts/supply-chain.mjs,
+scripts/concurrency-races.mjs.
+
+## 2026-12-31 11:14 WAT — Level: keyboard-only full journey (scripts/keyboard-journey.mjs)
+Playwright keyboard only for interaction (evaluate only reads state / installs stub wallet+RPC, no spend), 1280x900. Pre-fix PASS 34 FAIL 4 (1 test-regex bug, corrected).
+Exact tests: first Tab = skip link visible, Enter focuses main, next Tab gen; full forward Tab order (47 stops == DOM order, hidden clearFile skipped, focus outline computed visible on every stop); Shift+Tab back to sign; Space gen (identity, focus retained after busy-disable); Enter export seed (focus retained); type title, Enter focuses text, type text, Space sign (proof, focus retained); PageDown scrolls signOut; Enter verify VERIFIED; Enter tamper rejected; Enter in guardians focuses coinBtn without saving, second Enter activates with error; anchor dialog opens Cancel-focused, preview focusable/labelled, Tab sequence Cancel>Send>Body>Cancel>Send, Shift+Tab Send>Cancel>Body>Send, Esc cancels nothing sent focus returns anchorBtn; reopen, Tab to Send, Space sends stub once, focus mintOut during receipt poll and after ANCHORED; generate-overwrite dialog Esc keeps identity, focus returns gen; Space on file input opens chooser; pageerrors [].
+BUGS FOUND+FIXED: (1) #confirmBody scrollable tx preview had tabIndex -1 / no label and dialog Tab trap had only Cancel/Send stops — keyboard user could not scroll/read the full preview before Send (same class as A11Y-5 .out). Now tabindex=0 role=region aria-label="Transaction preview", trap cycles [preview, Cancel, Send] respecting Shift. (2) After confirming Send, focus dropped to BODY for send + receipt poll (up to 2 min) because invoker is busy-disabled and dialog closed — sendTx now focuses the output region (mintOut/coinOut) where Sent/confirmation appears; busy finally no longer yanks it.
+Post-fix PASS 41 FAIL 0. Regression: fuzz-deep errors [], csp-embedding 20/20, supply-chain 43/43, swarm-sw-dialog 51/51 skip 1, roadmap-wiring 26/26, unslop detector 0. Bundle rebuilt+inlined index.html 116,054B, CSP hashes regenerated, sw VERSION + footer stamp keyboard-journey. README rounds 28->29 (+27/28 entries that were counted but unlisted).
+Noted (not fixed): during other long busy ops focus rests on BODY until the completion restore (short ops; anchor poll was the long one); real screen reader untested.
+Parent: upload index.html, sw.js, app/main.js, app/bundle.js, scripts/keyboard-journey.mjs, README.md, AUDIT.md, TEST-LEDGER.md.
+Unused levels remaining: mutation testing, autofill/password-manager, selector-collision/storage-layout, screen-reader (NVDA/VoiceOver unavailable in VM).
+
+## 2026-12-31 11:24 WAT — Level: install gaps (scripts/installability.mjs)
+Gaps were engine-real WARNs: no apple-touch-icon, no apple-mobile-web-app-capable, no beforeinstallprompt/in-app Install button, maskable icon not in SW precache.
+Exact tests: static — apple-touch-icon link + file really 180x180, apple/mobile capable=yes, apple title, status-bar default, Install button shipped hidden, every manifest icon + maskable + touch icon in SW SHELL. Live Chromium localhost — button hidden on load, apple metas in DOM, SW cache holds maskable+touch, synthetic beforeinstallprompt preventDefault + button shown, click prompts once + hides, second event re-shows, dismissed stays hidden + extra click cannot re-prompt (single-use event), appinstalled hides, prompt() throw swallowed, offline maskable+touch icons load from SW (via img; fetch() same-origin is CSP connect-src blocked), pageerrors [].
+FIXES: assets/apple-touch-icon.png (180x180 from icon-512) + head link/metas; header ghost Install app button hidden until beforeinstallprompt (preventDefault, capture, hide-before-prompt, dismissal/appinstalled handling in app/main.js); sw.js SHELL += icon-maskable-512 + apple-touch-icon (8 entries). all-buttons-check 30 DOM buttons + installBtn synthetic drive; swarm-sw-dialog shell 6->8 + copies apple icon.
+Post-fix: installability PASS 23 FAIL 0; offline-pwa 11/11; engine-compat 18/18; engine-real PASS 54 FAIL 0 WARN 3 SKIP 0 (CDP installability errors [], REAL beforeinstallprompt fired in Chromium, Firefox/WebKitGTK appleIcon true + 8-entry shell + offline reload; WARNs: no BIP in Firefox/WebKit by design, burner balance); all-buttons 73/73; swarm-sw-dialog 51/51 skip 1; csp 20/20; supply-chain 43/43; fuzz-deep errors []; unslop detector 0, install screenshots desktop+mobile judged clean (44px, no overflow). Rebuilt node scripts/build.mjs install-gaps (bundle 100,248B, index 116,932B), CSP hashes regenerated, sw VERSION + footer stamp install-gaps. No deploy/register/spend.
+Noted (not fixed): real iOS Add to Home Screen untested (no iOS in VM); Chromium decides when beforeinstallprompt fires.
+Parent: upload index.html, sw.js, app/main.js, app/bundle.js, assets/apple-touch-icon.png, scripts/installability.mjs, scripts/all-buttons-check.mjs, scripts/swarm-sw-dialog.mjs, app-screenshot-install.png, app-screenshot-install-mobile.png, README.md, AUDIT.md, TEST-LEDGER.md.

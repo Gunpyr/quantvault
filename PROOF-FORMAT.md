@@ -96,3 +96,15 @@ when the work was made. For the content itself, hash the original file and
 compare `sha256`/`size`; for trusted time and creator binding, check the
 onchain anchor (work ID = `keccak256(keccak256(signedBytes) ‖
 keccak256(publicKey))`, see README).
+
+## 8. Anchor claim (V3 contract, not yet deployed)
+
+The proof format above does not change for V3. Anchoring on the V3
+contract additionally requires a claim signature from the same ML-DSA-65
+key over `keccak256("QuantVaultV3 anchor claim") || chainid || contract
+address || anchoring account || keccak256(signedBytes) ||
+keccak256(publicKey) || price (uint256) || royaltyBps (uint16)`,
+`abi.encodePacked` (202 bytes). The claim is not part of the proof and is
+never shared: it binds the anchor to the creator's account and terms so
+holding a proof is not enough to anchor it. See `V3.md` for status
+(built/tested, deployment gated on burner balance).
