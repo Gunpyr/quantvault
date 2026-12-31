@@ -223,7 +223,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 31 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 34 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -318,6 +318,16 @@ Highlights:
   (unknown/truncated/value-bearing calldata) all revert. Clean: no code
   changed. Note v3 shifts storage slots vs v2 — safe only as a fresh
   deploy (no proxy/delegatecall exists in any version).
+- Round 34: EIP-6963 multi-wallet discovery, 26/26 — the app read only
+  `window.ethereum`, the single slot competing extensions overwrite, so
+  with several wallets installed whichever injected last silently got
+  every request, and swapping the slot after connecting redirected a
+  later anchor send to the new provider (both reproduced). Now announced
+  wallets (and legacy `providers` arrays) populate a picker, connecting
+  with several wallets requires an explicit pick, the chosen provider is
+  pinned for the session, and hostile announcements (duplicate uuid,
+  forged names, floods, malformed details) cannot replace or bury a real
+  wallet. Single-wallet and legacy-only behaviour unchanged.
 
 - Round 27: cross-implementation proof interop, 23/23 — the proof format
   was undocumented, so "verify anywhere" only meant "in this app". Now
