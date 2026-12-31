@@ -223,7 +223,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 30 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 31 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -300,6 +300,11 @@ Highlights:
   dismissal/appinstalled handled), maskable + touch icons in the service
   worker precache. Chromium CDP reports no installability errors and a
   real `beforeinstallprompt` fires; Firefox/WebKitGTK verified too.
+- Round 31: autofill / password-manager / form-history, 41/41 — every
+  control `autocomplete="off"`, password-manager ignore hints on the seed
+  and passphrase fields, and browser-restored field values cleared on
+  `pageshow` (back-navigation was resurrecting guardian addresses and
+  sealed text on a fresh, identity-less page).
 
 - Round 27: cross-implementation proof interop, 23/23 — the proof format
   was undocumented, so "verify anywhere" only meant "in this app". Now
