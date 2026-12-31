@@ -3,7 +3,6 @@
 **Own your work in the quantum era.**
 
 ![QuantVault logo](assets/logo-256.png)
-<!-- TODO(parent upload): logo at assets/logo-256.png (256x256, exists locally) -->
 
 QuantVault is a post-quantum creator vault for X Layer mainnet (chain 196).
 You generate an ML-DSA-65 identity in your browser, seal a file or text into a
@@ -13,9 +12,9 @@ your device.
 
 - **Live app:** https://gunpyr.github.io/quantvault/
 - **Repo:** https://github.com/Gunpyr/quantvault
-- **Demo video:** _placeholder — `demo/quantvault-demo.mp4` (54.9s, 1280x720)
-  exists locally; link to be added once uploaded/hosted._
-- **Logo:** _placeholder — `assets/logo-256.png` (256x256) to be uploaded._
+- **Demo video:** [54.9s walkthrough](demo/quantvault-demo.mp4) (1280x720)
+- **Logo:** [`assets/logo-256.png`](assets/logo-256.png) (256x256)
+- **Contract (X Layer mainnet, chain 196):** [`0xDD37485655735aC8A87d1f6a9e114F58FF662083`](https://www.oklink.com/xlayer/address/0xDD37485655735aC8A87d1f6a9e114F58FF662083)
 
 Built for the X Layer x Pump.fun Post-Quantum Season hackathon
 (deadline 2027-01-06 23:59 UTC).
@@ -46,8 +45,9 @@ quantum-resistant identity.
    transaction). A valid proof returns `1`; a tampered one returns `0`.
 5. **License / royalty draft, reputation passport preview, creator coin and
    2-of-3 guardians draft** — these sections prepare and validate the records
-   locally. They are **drafts/previews only** until the contract below is
-   deployed contract below (the app itself still sends no transactions).
+   locally. They are **drafts/previews only** in the web app — the contract
+   functions are deployed onchain (see Honest status), but the app itself
+   still sends no transactions.
 
 The app is installable and works offline after first load (service worker
 precaches the app shell only — your seed and proofs are never networked or
@@ -199,8 +199,8 @@ worker version + footer build stamp, or the cached shell serves a stale build.
 
 ## Roadmap
 
-1. Deploy `QuantVault.sol` to X Layer mainnet (owner approval + gas),
-   publish the address and anchor/license transaction links here.
+1. ~~Deploy `QuantVault.sol` to X Layer mainnet~~ — done 2026-12-31;
+   contract, deploy tx and genesis anchor are linked in Honest status above.
 2. Wire the app's license/passport/coin/guardian sections to the deployed
    contract (wallet connect, real transactions).
 3. Guardian key-rotation execution (2-of-3 recovery that actually rotates).
