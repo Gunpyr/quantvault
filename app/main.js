@@ -29,6 +29,12 @@ const fpOf=pk=>'qv1_'+hex(sha256(pk)).slice(0,32); // sync: verify output must n
 // The signed bytes/proof are untouched; ZWJ/ZWNJ stay (emoji, Persian/Arabic).
 const disp=s=>String(s).replace(/[\u0000-\u001F\u007F-\u009F]+/g,' ')
   .replace(/[\u200B\u200E\u200F\u061C\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g,'');
+// Error text from a wallet/RPC is attacker-controlled (lying endpoint,
+// malicious or buggy wallet) and lands in the same output regions as the
+// ANCHORED / MAINNET VERIFIED verdicts: raw newlines forge a verdict line
+// under a failure, bidi controls reorder it, and an uncapped message floods
+// the output and the live announcement. Clean + cap it where it enters.
+const errText=(s,n)=>disp(String(s)).replace(/\s+/g,' ').trim().slice(0,n||200);
 // Manifest time is whatever the signer's device clock said: self-asserted,
 // never a trusted timestamp (only an onchain anchor would fix it in time).
 // Date.parse rolls impossible dates over (2026-02-30 -> Mar 2, T24:00 -> next
@@ -224,7 +230,7 @@ async function rpcRaw(url,method,params){
       body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
     if(!r.ok)throw new Error('RPC HTTP '+r.status);const j=await r.json();
     if(!j||typeof j!=='object'||Array.isArray(j)||j.jsonrpc!=='2.0'||j.id!==1)throw new Error('malformed RPC response');
-    if(j.error){const m=typeof j.error.message==='string'?j.error.message.slice(0,120):'unknown';
+    if(j.error){const m=(typeof j.error.message==='string'&&errText(j.error.message,120))||'unknown';
       const e=new Error('RPC error: '+m+decodeRevert(j.error.data));
       // An execution revert is deterministic: shopping it to the second RPC
       // could turn a reverting simulation into a passing one and waste gas.
@@ -346,10 +352,10 @@ async function wreq(method,params,outId){
   waitTimer=setTimeout(remind,5000);
   try{return await eth.request(params===undefined?{method}:{method,params})}
   catch(e){const code=e&&e.code;
-    const msg=e&&typeof e.message==='string'&&e.message?e.message
-      :code===4001?'User rejected the request in the wallet.'
+    const cleaned=e&&typeof e.message==='string'?errText(e.message,240):'';
+    const msg=cleaned||(code===4001?'User rejected the request in the wallet.'
       :code===-32002?'A wallet request is already pending. Open your wallet to finish it.'
-      :'Wallet request failed'+(code!==undefined?' (code '+disp(String(code))+')':'')+'.';
+      :'Wallet request failed'+(code!==undefined?' (code '+errText(code,32)+')':'')+'.');
     const err=new Error(msg);err.code=code;throw err}
   finally{clearTimeout(waitTimer)}}
 async function connectWallet(outId){
@@ -782,7 +788,7 @@ $('onchain').onclick=()=>busy('onchain','onchain',['gen','restore','sign','verif
       const call=async body=>{const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},signal:ctl?ctl.signal:undefined,body:JSON.stringify(body)});
         if(!r.ok)throw new Error('RPC HTTP '+r.status);const jj=await r.json();
         if(!jj||typeof jj!=='object'||Array.isArray(jj)||jj.jsonrpc!=='2.0'||jj.id!==body.id)throw new Error('malformed RPC response');
-        if(jj.error)throw new Error('RPC error: '+(typeof jj.error.message==='string'?jj.error.message.slice(0,120):'unknown'));return jj};
+        if(jj.error)throw new Error('RPC error: '+((typeof jj.error.message==='string'&&errText(jj.error.message,120))||'unknown'));return jj};
       const cj=await call({jsonrpc:'2.0',id:0,method:'eth_chainId',params:[]});
       if(typeof cj.result!=='string'||cj.result.toLowerCase()!=='0xc4')throw new Error('RPC is not chain 196');
       rpcChainOk.add(url);
