@@ -1204,14 +1204,18 @@ showFile();
 // single-line field. Map safe fields to their action; fields that trigger a
 // send or a destructive restore only advance focus to the button, so Enter
 // in a field can never start (or, repeated, confirm) a transaction.
+// IME guard: with a CJK input method, Enter confirms the composition
+// candidate, it is not a shortcut. Chrome flags that keydown
+// isComposing=true; Safari reports keyCode 229 with isComposing=false.
+const isEnter=e=>e.key==='Enter'&&!e.isComposing&&e.keyCode!==229;
 for(const[field,btn]of[['importSeed','restore'],
   ['price','mint'],['royalty','mint'],['rotOld','rotRead'],['rotNew','rotRead'],['rotOldFp','rotRead'],['rotNewFp','rotRead']])
-  $(field).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$(btn).click()}});
+  $(field).addEventListener('keydown',e=>{if(isEnter(e)){e.preventDefault();$(btn).click()}});
 for(const[field,btn]of[['coin','coinBtn'],['guardians','coinBtn'],['workId','buyLicense']])
-  $(field).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$(btn).focus()}});
-$('encPass').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();
+  $(field).addEventListener('keydown',e=>{if(isEnter(e)){e.preventDefault();$(btn).focus()}});
+$('encPass').addEventListener('keydown',e=>{if(isEnter(e)){e.preventDefault();
   $($('encBackup').value.trim()?'restoreEnc':'exportEnc').focus()}});
-$('title').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('text').focus()}});
+$('title').addEventListener('keydown',e=>{if(isEnter(e)){e.preventDefault();$('text').focus()}});
 // In-app install: Chromium fires beforeinstallprompt only when the app is
 // installable and not yet installed; capture it (preventDefault stops the
 // browser mini-infobar) and offer our own button instead. The event is
