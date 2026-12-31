@@ -262,3 +262,24 @@ CSP hashes regenerated. Regressions: quantvault-v3 93/93, roadmap-wiring
 20/20, supply-chain 43/43, hostile-errors 22/22, address-checksum 25/25,
 clipboard-share-races 17/17, unslop detector 0. Registration draft updated
 v3 first, demo v2, NOT submitted, awaiting Festus exact-field approval.
+
+## Round 40 — 2027-01-01 00:14 WAT page lifecycle / bfcache + navigation during send
+16 assertions, stubbed wallet/RPC, no spend (scripts/page-lifecycle-bfcache.mjs).
+Pre-fix 10/16. Fixed: (1) bfcache restore (pageshow persisted) reset every
+field while identity/proof/seed display survive in the frozen heap —
+privacy gain nil, anchor price/royalty silently back to 0.01/10% under a
+retained proof. Persisted restore now keeps fields, clears only the seed/
+passphrase entry fields; fresh-load pageshow still resets everything
+(autofill-round protection intact, 41/41). (2) beforeunload only guarded
+an unexported seed: leaving during eth_sendTransaction or the receipt
+poll (seed backed up) lost the hash/status while the tx could still
+submit, inviting duplicate license/withdraw payment. txInFlight in
+sendTx (confirm -> confirmed/failed, try/finally; all sends route
+through it) now arms the warning; confirm preview stays unguarded
+(nothing sent). Regressions: storage 26/26, wallet-failure 27/27,
+clipboard 17/17, csp 20/20, supply 43/43, fuzz-deep [], unslop 0.
+Rebuilt stamp lifecycle-bfcache. Residual: headless Chromium did not
+engage real bfcache (fresh load verified; persisted handler covered
+synthetically — Safari/Firefox restore with beforeunload listeners);
+leaving despite the warning still loses the hash; brief unguarded gap
+between the coin and guardians sends. No deploy/spend/register.
