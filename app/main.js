@@ -185,6 +185,16 @@ function callData(sig,head,tails){ // head: array of 64-hex words or null for ta
   return '0x'+sel(sig)+h+t}
 const addrWord=a=>word(a.toLowerCase());
 const isAddr=a=>/^0x[0-9a-fA-F]{40}$/.test(a||'');
+// EIP-55: a mixed-case address carries a checksum in its casing, so a
+// one-character typo almost always breaks it. Shape-only validation let a
+// typo'd guardian register silently — recovery then needs an address
+// nobody controls. All-lower/all-upper carry no checksum and stay valid.
+const checksumAddr=a=>{const h=a.slice(2).toLowerCase(),
+  kh=hex(keccak_256(new TextEncoder().encode(h)));
+  return '0x'+[...h].map((c,i)=>parseInt(kh[i],16)>=8?c.toUpperCase():c).join('')};
+const badChecksum=a=>{const h=a.slice(2);
+  return /[a-f]/.test(h)&&/[A-F]/.test(h)&&a!==checksumAddr(a)};
+const isZeroAddr=a=>/^0x0{40}$/i.test(a||'');
 // Exact decimal OKB -> wei. No float, no exponent, max 18 decimals.
 function parseOKB(t){t=String(t).trim();if(!/^\d+(\.\d{1,18})?$/.test(t))return null;
   const[i,f='']=t.split('.');const wei=BigInt(i)*BigInt('1000000000000000000')+BigInt(f.padEnd(18,'0')||'0');
@@ -1088,15 +1098,26 @@ $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try
   let coin=$('coin').value.trim();const g=$('guardians').value.trim();
   if(coin.length>2048)return out('coinOut','Coin link too long (max 2048 chars).','bad','coin');
   if(g.length>1024)return out('coinOut','Guardians list too long (max 1024 chars).','bad','guardians');
-  if(coin){try{const u=new URL(coin);if(u.protocol!=='https:'||!u.hostname.includes('.'))throw 0;coin=u.href}catch{return out('coinOut','Coin link must be a valid https:// URL','bad','coin')}
+  if(coin){let u;try{u=new URL(coin)}catch{u=null}
+    if(!u||u.protocol!=='https:'||!u.hostname.includes('.'))
+      return out('coinOut','Coin link must be a valid https:// URL','bad','coin');
+    // Embedded credentials (https://name:password@host) would be stored
+    // onchain forever, password included, and the name before @ reads as
+    // the trusted site while the real host follows it.
+    if(u.username||u.password)
+      return out('coinOut','Coin link must not contain a username or password (the part before @): it would be published onchain forever. Use the plain https:// link.','bad','coin');
+    coin=u.href
     // Contract cap is 512 bytes after URL encoding, not 2048 chars typed.
     if(new TextEncoder().encode(coin).length>512)
       return out('coinOut','Coin link too long onchain (max 512 bytes after URL encoding). Shorten it.','bad','coin')}
-  const parts=g?g.split(',').map(x=>x.trim()).filter(Boolean):[];
+  let parts=g?g.split(',').map(x=>x.trim()).filter(Boolean):[];
   if(!coin&&!parts.length)return out('coinOut','Enter a coin link, three guardian addresses, or both.','bad','coin');
   if(parts.length&&parts.length!==3)return out('coinOut','Enter exactly 3 guardian wallet addresses, or leave blank.','bad','guardians');
   if(parts.some(a=>!isAddr(a)))return out('coinOut','Guardians must be wallet addresses (0x plus 40 hex chars), not names: the contract registers addresses.','bad','guardians');
+  if(parts.some(badChecksum))return out('coinOut','A guardian address fails its EIP-55 checksum, which usually means a typing error. Copy it again exactly as the wallet shows it, or paste it all-lowercase. Nothing was sent.','bad','guardians');
+  if(parts.some(isZeroAddr))return out('coinOut','A guardian cannot be the zero address (0x000...000): it can never approve a recovery. Nothing was sent.','bad','guardians');
   if(new Set(parts.map(a=>a.toLowerCase())).size!==parts.length)return out('coinOut','Guardians must be distinct.','bad','guardians');
+  parts=parts.map(checksumAddr); // preview/output in checksummed form, comparable to the source wallet
   if(!walletAddr)await connectWallet('coinOut');
   if(parts.some(a=>a.toLowerCase()===walletAddr.toLowerCase()))
     return out('coinOut','You cannot be your own guardian.','bad','guardians');
@@ -1119,10 +1140,16 @@ function rotInputs(needNew){
   const ofp=$('rotOldFp').value.trim().toLowerCase(),nfp=$('rotNewFp').value.trim().toLowerCase();
   if(!isAddr(oldA))throw new Error('Enter the old account address (the account being recovered).');
   if(needNew&&!isAddr(newA))throw new Error('Enter the new account address.');
+  if(badChecksum(oldA))throw new Error('The old account address fails its EIP-55 checksum, which usually means a typing error. Copy it again exactly as the wallet shows it, or paste it all-lowercase. Nothing was sent.');
+  if(needNew&&badChecksum(newA))throw new Error('The new account address fails its EIP-55 checksum, which usually means a typing error. Copy it again exactly as the wallet shows it, or paste it all-lowercase. Nothing was sent.');
+  if(isZeroAddr(oldA))throw new Error('The old account cannot be the zero address (0x000...000).');
+  if(needNew&&isZeroAddr(newA))throw new Error('The new account cannot be the zero address (0x000...000): score, coin and guardians would move to an account nobody controls. Nothing was sent.');
+  if(needNew&&oldA.toLowerCase()===newA.toLowerCase())throw new Error('The new account is the same account as the old one. Enter the different account recovery should move to. Nothing was sent.');
   const fpOk=s=>!s||/^0x[0-9a-f]{64}$/.test(s);
   if(!fpOk(ofp)||!fpOk(nfp))throw new Error('Fingerprints must be 0x plus 64 hex chars (contract fingerprint from Step 1), or both blank.');
   if(!!ofp!==!!nfp)throw new Error('Give both old and new fingerprints, or leave both blank.');
-  return{oldA,newA,ofp:ofp?ofp.slice(2):ZERO32,nfp:nfp?nfp.slice(2):ZERO32}}
+  return{oldA:checksumAddr(oldA),newA:isAddr(newA)?checksumAddr(newA):newA,
+    ofp:ofp?ofp.slice(2):ZERO32,nfp:nfp?nfp.slice(2):ZERO32}}
 $('rotPropose').onclick=()=>busy('rotation','rotPropose',STATE,async()=>{try{
   const{oldA,newA,ofp,nfp}=rotInputs(true);
   const data=callData('proposeRotation(address,address,bytes32,bytes32)',[addrWord(oldA),addrWord(newA),ofp,nfp],[]);
