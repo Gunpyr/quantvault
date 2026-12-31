@@ -484,9 +484,27 @@ const status=(id,msg,bad)=>{const st=$(id+'Status');if(!st)return;
     progressBucket[id]=bucket}
   else delete progressBucket[id];
   announce(st,msg,bad)};
+// Copy/share are async but hold no busy lock, so a slow clipboard write or
+// share sheet can complete after the identity/proof was replaced or another
+// copy started. One copy/share at a time (out-of-order completions left the
+// seed in the clipboard under a "proof copied" status), and every handler
+// snapshots what it copied: a stale completion must never mark the NEW
+// identity backed up or claim the NEW proof was copied/shared.
+let copyBusy=false;
+const copyStart=outId=>{if(copyBusy){status(outId,'Wait for the current copy or share to finish, then try again.',true);return false}
+  copyBusy=true;return true};
 async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch{}
-  const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
-  document.body.append(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch{}ta.remove();return ok}
+  // Fallback: a temporary textarea holding the seed/proof. Keep it out of
+  // the accessibility tree and restore the focus/selection it steals.
+  const prev=document.activeElement;
+  const sel=prev&&typeof prev.selectionStart==='number'?[prev.selectionStart,prev.selectionEnd]:null;
+  const ta=document.createElement('textarea');ta.value=t;ta.readOnly=true;ta.tabIndex=-1;
+  ta.setAttribute('aria-hidden','true');
+  ta.style.position='fixed';ta.style.opacity='0';
+  document.body.append(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch{}ta.remove();
+  if(prev&&prev!==document.body&&document.contains(prev)&&prev.focus){prev.focus();
+    if(sel&&prev.setSelectionRange)try{prev.setSelectionRange(sel[0],sel[1])}catch{}}
+  return ok}
 async function readBytes(f){if(f.arrayBuffer)return new Uint8Array(await f.arrayBuffer());
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(new Uint8Array(r.result));
     r.onerror=()=>rej(new Error('could not read file'));r.readAsArrayBuffer(f)})} // Blob.arrayBuffer is Safari 14+
@@ -529,9 +547,14 @@ $('exportSeed').onclick=()=>{if(!seed)return out('idOut','Generate identity firs
   out('idOut','BACKUP SEED (keep secret, anyone with it owns this identity): '+hex(seed),undefined,undefined,'Backup seed shown in identity output. Keep it secret.')};
 $('copySeed').onclick=async()=>{if(busyOp)return status('idOut','Wait for the current operation to finish, then copy.',true);
   if(!seed)return out('idOut','Generate identity first.','bad');
-  if(await copyText(hex(seed))){seedSaved=true;
-    status('idOut','Backup seed copied. Paste it somewhere safe, then clear your clipboard: anything copied can be read by other apps.')}
-  else status('idOut','Copy failed. Use Export backup and save the seed shown.',true)};
+  if(!copyStart('idOut'))return;
+  const seq=identitySeq,s=seed;
+  try{if(await copyText(hex(s))){
+      if(seq===identitySeq&&seed===s){seedSaved=true;
+        status('idOut','Backup seed copied. Paste it somewhere safe, then clear your clipboard: anything copied can be read by other apps.')}
+      else status('idOut','Copied the previous identity\'s backup seed. That does not back up the current identity: copy its seed too.',true)}
+    else status('idOut','Copy failed. Use Export backup and save the seed shown.',true)}
+  finally{copyBusy=false}};
 $('restore').onclick=()=>{let s;try{s=unhex($('importSeed').value.trim());
     if(s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)')}
   catch(e){return out('idOut','Restore failed: '+e.message,'bad','importSeed')}
@@ -640,9 +663,14 @@ $('exportEnc').onclick=()=>busy('enc','exportEnc',[...STATE,'encPass','encBackup
 }catch(e){$('encPass').value='';out('idOut','Encrypted export failed: '+e.message,'bad')}});
 $('copyEnc').onclick=async()=>{if(busyOp)return status('idOut','Wait for the current operation to finish, then copy.',true);
   if(!lastEncBlob)return out('idOut','Export an encrypted backup first, then copy it.','bad');
-  if(await copyText(lastEncBlob)){seedSaved=true;
-    status('idOut','Encrypted backup copied. Paste it somewhere safe; it is useless without your passphrase.')}
-  else status('idOut','Copy failed. Select the encrypted backup shown and save it manually.',true)};
+  if(!copyStart('idOut'))return;
+  const seq=identitySeq,blob=lastEncBlob;
+  try{if(await copyText(blob)){
+      if(seq===identitySeq&&lastEncBlob===blob){seedSaved=true;
+        status('idOut','Encrypted backup copied. Paste it somewhere safe; it is useless without your passphrase.')}
+      else status('idOut','Copied the previous identity\'s encrypted backup. That does not back up the current identity.',true)}
+    else status('idOut','Copy failed. Select the encrypted backup shown and save it manually.',true)}
+  finally{copyBusy=false}};
 $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBackup'],async()=>{try{
   const pass=$('encPass').value;let blob;
   // Blob-shape rejections burn one dummy scrypt (see dummyScrypt) so their
@@ -753,19 +781,30 @@ function verifiedMsg(p){
   return null}
 $('copyProof').onclick=async()=>{if(busyOp==='sign'||busyOp==='identity')return status('signOut','Wait for the current operation to finish, then copy.',true);
   if(!proof)return out('signOut','Sign something first.','bad');
-  const ok=await copyText(JSON.stringify(proof));
-  status('signOut',ok?'Proof JSON copied. Paste it anywhere to verify.':'Copy failed. The proof JSON is in the signed proof output below.',!ok)};
+  if(!copyStart('signOut'))return;
+  const p=proof;
+  try{const ok=await copyText(JSON.stringify(p));
+    status('signOut',!ok?'Copy failed. The proof JSON is in the signed proof output below.'
+      :proof===p?'Proof JSON copied. Paste it anywhere to verify.'
+      :'Copied the previous proof. The current proof was not copied.',!ok||proof!==p)}
+  finally{copyBusy=false}};
 // Share the proof (public) via the OS share sheet; the seed is never offered
 // to a share sheet. No share API (most desktops) falls back to clipboard.
 $('shareProof').onclick=async()=>{if(busyOp==='sign'||busyOp==='identity')return status('signOut','Wait for the current operation to finish, then share.',true);
   if(!proof)return out('signOut','Sign something first.','bad');
-  const text=JSON.stringify(proof);
-  if(navigator.share){try{await navigator.share({title:'QuantVault proof',text});
-      status('signOut','Proof shared. Anyone can paste it here to verify.');return}
-    catch(e){if(e&&e.name==='AbortError')return status('signOut','Share cancelled. Proof not sent.');
-      /* other share failures fall through to copy */}}
-  const ok=await copyText(text);
-  status('signOut',ok?'No share sheet here, so the proof JSON was copied instead. Paste it anywhere to verify.':'Share and copy both failed. The proof JSON is in the signed proof output below.',!ok)};
+  if(!copyStart('signOut'))return;
+  const p=proof,text=JSON.stringify(p);
+  try{
+    if(navigator.share){try{await navigator.share({title:'QuantVault proof',text});
+        status('signOut',proof===p?'Proof shared. Anyone can paste it here to verify.'
+          :'Shared the previous proof. The current proof was not shared.',proof!==p);return}
+      catch(e){if(e&&e.name==='AbortError')return status('signOut','Share cancelled. Proof not sent.');
+        /* other share failures fall through to copy */}}
+    const ok=await copyText(text);
+    status('signOut',!ok?'Share and copy both failed. The proof JSON is in the signed proof output below.'
+      :proof===p?'No share sheet here, so the proof JSON was copied instead. Paste it anywhere to verify.'
+      :'Copied the previous proof. The current proof was not copied.',!ok||proof!==p)}
+  finally{copyBusy=false}};
 const check=p=>!!verifiedMsg(p);
 function currentProof(){const raw=$('proofIn')?.value.trim();if(raw&&raw.length>100000)throw new Error('proof too large');return raw?JSON.parse(raw):proof}
 $('verify').onclick=()=>{if(busyOp)return out('verifyOut','Wait for the current operation to finish, then verify.','bad');try{
