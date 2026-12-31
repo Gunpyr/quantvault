@@ -75,3 +75,6 @@ Pre-fix PASS 6 FAIL 14: no CSP/referrer policy, all simulated-XSS exfil channels
 
 ## Round 16 — 2026-12-31 05:14 WAT print / share-target
 13 assertions, print-media emulation + PDF backgrounds-off, stubbed share sheet. Fixed: printed seed/proof was pale-on-white invisible (backgrounds dropped) and proof truncated to 180px scroll box — @media print black-on-white, fully expanded, controls hidden; no share path/preview metadata — Share proof button (navigator.share, cancel-honest, copy fallback, seed never shareable) + meta description/og tags. 13/13 pass, fuzz-deep/csp 20/20/supply 40/40/concurrency 15/15/mobile 37/37/file-input 16/16 regression, unslop 0. Offline OFF-1..4 still unfixed.
+
+## Round 17 — OFF-1..4 offline fixes (2026-12-31, Festus approved)
+Installable offline shell (manifest + 192/512 icons + sw.js precaching shell only, CSP worker/manifest/img 'self'); hashing moved to bundled noble sha256 so insecure contexts no longer half-initialise identity; offline pre-check + button label on mainnet verify; footer build stamp. Verified scripts/offline-pwa.mjs 11/11 incl. offline reload + gen, csp-embedding 20/20, fuzz-deep clean, unslop 0. Residual: SW cache-first shell can serve stale build until VERSION bumped; real-device install prompt not tested (emulation/localhost only).

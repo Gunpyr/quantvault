@@ -164,3 +164,10 @@ Post-fix PASS 13 FAIL 0 pageerrors []; PDF 5 pages full proof. Regression: fuzz-
 Noted (not fixed): print includes whatever seed is currently displayed in idOut (that is the paper-backup path; user prints deliberately); no og:image (CSP img-src 'none' + no hosted asset).
 Parent: upload index.html, app/main.js, app/bundle.js, scripts/print-share.mjs, AUDIT.md, TEST-LEDGER.md.
 Unused levels remaining: browser-engine compat Firefox/WebKit. (Offline OFF-1..4 from 03:14 static round still unfixed.)
+
+## 2026-12-31 06:10 WAT — OFF-1..4 offline fixes applied (Festus approved)
+Script: scripts/offline-pwa.mjs (headless Chromium, localhost directory server). PASS 11 FAIL 0, pageerrors [].
+Exact tests: manifest link + theme-color; build stamp in footer; service worker activated; shell cached with no seed/proof URLs; gen+sign with crypto.subtle removed (insecure-context simulation); offline onchain button label; offline mainnet message without hang; offline reload loads shell from SW; offline reload gen works.
+FIXES: OFF-1 manifest.webmanifest + assets/icon-192.png + assets/icon-512.png (from logo-256) + sw.js precaching shell only (index/manifest/icons; RPC POSTs bypass SW; seed/proof never networked), CSP worker-src/manifest-src/img-src 'self', SW registered on https/localhost only. OFF-2 sha() now bundled @noble/hashes sha256 sync instead of crypto.subtle — no half-initialised identity in insecure contexts. OFF-3 navigator.onLine pre-check with clear offline message + online/offline listener labelling Verify on mainnet (offline). OFF-4 footer "Build 2026-12-31 (offline)".
+Regression: csp-embedding 20/20, fuzz-deep errors [], unslop detector 0 findings, screenshot app-screenshot-offline.png judged clean (paper-ledger identity unchanged).
+Parent upload: index.html, manifest.webmanifest, sw.js, assets/icon-192.png, assets/icon-512.png, app/main.js, app/bundle.js, scripts/offline-pwa.mjs, AUDIT.md, TEST-LEDGER.md. NOTE: sw.js/manifest/icons must be at repo root/assets for Pages installability; bump sw VERSION + footer stamp on future builds or cached shell serves stale build.
