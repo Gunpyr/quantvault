@@ -8,5 +8,14 @@
   "date": "2026-12-31T06:30:12.535Z",
   "anchorTx": "0x1d3241e3c80483e28a384733ffcd08d307bfbe52f915b6d87fa62be0cf76e115",
   "anchorId": "0x91d5861bdec4d4e34e825fa9aaa3cfc085978143905886219fe2174e67e6164a",
-  "anchorBlock": 79929585
+  "anchorBlock": 79929585,
+  "v2": {
+    "contract": "0x0D1eE60cD7d639604575207dB46A2464c2DdF430",
+    "tx": "0xc180aba33d7c6d60c685a8a26f33bd68e438fd053839023073b507b8a0254049",
+    "deployer": "0xb4744F4335cb3C38b683814f98c15ff616cA06de",
+    "block": 79935974,
+    "gasUsed": "1348217",
+    "date": "2026-12-31T08:16:51.718Z",
+    "compiler": "solc 0.8.39, optimizer runs=1, viaIR, metadata bytecodeHash none"
+  }
 }

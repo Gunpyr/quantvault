@@ -14,7 +14,10 @@ your device.
 - **Repo:** https://github.com/Gunpyr/quantvault
 - **Demo video:** [54.9s walkthrough](demo/quantvault-demo.mp4) (1280x720)
 - **Logo:** [`assets/logo-256.png`](assets/logo-256.png) (256x256)
-- **Contract (X Layer mainnet, chain 196):** [`0xDD37485655735aC8A87d1f6a9e114F58FF662083`](https://www.oklink.com/xlayer/address/0xDD37485655735aC8A87d1f6a9e114F58FF662083)
+- **Contract v2 (X Layer mainnet, chain 196):** [`0x0D1eE60cD7d639604575207dB46A2464c2DdF430`](https://www.oklink.com/xlayer/address/0x0D1eE60cD7d639604575207dB46A2464c2DdF430)
+  (guardian recovery rotation live; app points here)
+- **Contract v1:** [`0xDD37485655735aC8A87d1f6a9e114F58FF662083`](https://www.oklink.com/xlayer/address/0xDD37485655735aC8A87d1f6a9e114F58FF662083)
+  (v1 anchors/licenses remain readable and licensable; state did not migrate)
 
 Built for the X Layer x Pump.fun Post-Quantum Season hackathon
 (deadline 2027-01-06 23:59 UTC).
@@ -47,13 +50,20 @@ quantum-resistant identity.
    196, anchor a sealed work (`anchor`, trusted block timestamp), buy a
    license by work ID (`license`, exact price read from the contract), read
    your onchain passport score, and register creator coin + three guardian
-   addresses (`setCoin` / `setGuardians`). Every send is simulated with
+   addresses (`setCoin` / `setGuardians`). License/anchor lookups check v2
+   first, then v1. Every send is simulated with
    `eth_call`, gas-estimated, shown as a preview and confirmed in the app
    before the wallet is asked; a reverting call never reaches the wallet.
 6. **Encrypted seed backup** — scrypt (N=2^17) + AES-256-GCM passphrase
    backup export/restore, alongside the plaintext export. No reset if the
    passphrase is forgotten.
-7. **Trusted anchor timestamp** — check any proof against the contract: if
+7. **Guardian recovery rotation (v2)** — 2 of 3 guardians propose/approve
+   moving your account bindings (passport score, creator coin, guardians)
+   to a new account, with a 48-hour timelock, owner veto any time before
+   execution, per-guardian 7-day proposal cooldown, and an optional
+   guardian-asserted fingerprint successor link. Old anchored works then
+   pay the new account. It cannot recover a lost PQ seed.
+8. **Trusted anchor timestamp** — check any proof against the contract: if
    anchored, the app reports the `Anchored` event's block time, clearly
    separated from the proof's self-asserted signed time.
 
@@ -92,8 +102,8 @@ X Layer mainnet (196)
         |
         |  deployed contract below
         v
-contracts/QuantVault.sol
-  verifyPQ()   length-checked staticcall to the ML-DSA-65 precompile
+contracts/QuantVaultV2.sol   (v1: contracts/QuantVault.sol)
+  verifyPQ()   length-checked staticcall to the ML-DSA-65 precompile (internal in v2)
   anchor()     records a work; id/manifest hash/fingerprint are derived
                onchain from the signed manifest, never caller-chosen,
                so a signature cannot be replayed onto another work
@@ -101,7 +111,10 @@ contracts/QuantVault.sol
                excess refunded, nothing trapped; royalty bps recorded
                for resale; double-license and self-license revert
   passport     soulbound score (no transfer function exists)
-  setCoin() / setGuardians()   creator coin URL + 2-of-3 guardian registry
+  setCoin() / setGuardians()   creator coin URL + 2-of-3 guardians
+  propose/approve/cancel/executeRotation()
+               2-of-3 guardian recovery, 48h timelock, owner veto;
+               license() pays the creator's current (rotated) account
 ```
 
 ### Post-quantum precompile (verified live, 2026-12-30)
@@ -140,10 +153,30 @@ second RPC instead of being reported as a verdict.
     setGuardians) through the user's own wallet, each simulated and
     previewed first. No transaction has been sent from the app yet in
     testing — wiring is verified against a stubbed wallet/RPC.
-- **Guardian recovery is registry-only in v1.** Guardians can be recorded,
-  but no key-rotation execution exists yet — recovery does not work yet.
-  The v2 design is in [`GUARDIAN-ROTATION.md`](GUARDIAN-ROTATION.md);
-  redeploying needs owner approval and would split state across contracts.
+- **Guardian recovery rotation IS live on v2**, deployed 2026-12-31,
+  owner-approved:
+  - Contract v2: [`0x0D1eE60cD7d639604575207dB46A2464c2DdF430`](https://www.oklink.com/xlayer/address/0x0D1eE60cD7d639604575207dB46A2464c2DdF430)
+  - Deploy tx: [`0xc180aba33d7c6d60c685a8a26f33bd68e438fd053839023073b507b8a0254049`](https://www.oklink.com/xlayer/tx/0xc180aba33d7c6d60c685a8a26f33bd68e438fd053839023073b507b8a0254049)
+    (block 79935974, 1,348,217 gas, onchain code byte-identical to the
+    solc 0.8.39 / optimizer-runs-1 / viaIR build of
+    `contracts/QuantVaultV2.sol`, 5,988 deployed bytes)
+  - Post-deploy `eth_call` checks: zero pending/score/successor state, a
+    real ML-DSA-65 anchor simulation returns a work id, tampered signature
+    reverts, non-guardian propose reverts. No v2 anchor transaction yet:
+    the deployer balance after deployment covers no further transaction,
+    so the first v2 anchor will be a user's.
+  - V1 state did not migrate. V1 anchors/licenses/scores stay on v1; the
+    app checks v2 first, then v1, for license and anchor-timestamp lookups,
+    and shows both passport scores. New anchors, coin and guardians go to v2.
+  - Two colluding/compromised guardians can rotate an account whose owner
+    never vetoes within 48 hours. That is inherent to social recovery:
+    pick guardians you trust. The fingerprint successor link is
+    guardian-asserted, not proof, and a later conflicting claim under the
+    successor account does not overwrite the original link.
+  - To fit deployment gas, v2 keeps `creatorCoin`/`guardians`/`licensedBy`
+    internal (read them from `CoinSet`/`GuardiansSet`/`Licensed` events),
+    has no approval event (read `pendingRotation`), and `setCoin` enforces
+    https prefix + length onchain while the app validates the full URL.
 - **Passport score is gameable.** It is a v1 reputation signal, not proof of
   identity; anchoring proves a signature, not authorship, truth, or
   originality, and a copier could anchor a stolen manifest first.
@@ -155,7 +188,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 21 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 23 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -192,6 +225,12 @@ Highlights:
 - Round 21: roadmap wiring — stubbed wallet/RPC anchor/license/passport/
   coin/guardians with simulation + preview + cancel paths, exact decimal
   price parsing, encrypted backup roundtrip, anchor timestamp lookup, 22/22.
+- Round 22: forced-colors / zoom reflow / text-spacing, 19/19.
+- Round 23: guardian rotation v2 — local-EVM adversarial suite 86/86
+  (timelock boundary, owner veto, replacement reset, cooldown, guardian-set
+  veto, third-approval cap, fingerprint squatting, rotation cycle,
+  non-fresh new account, reentrant execute during license payment), app
+  rotation UI stubbed-wallet checks, mainnet deploy + `eth_call` checks.
 
 Every button and feature has also been click-tested valid and invalid
 (38/39 first pass; the one failure was the VM's proxy blocking the live RPC
@@ -221,8 +260,9 @@ worker version + footer build stamp, or the cached shell serves a stale build.
 2. ~~Wire the app's license/passport/coin/guardian sections to the deployed
    contract (wallet connect, real transactions)~~ — done 2026-12-31;
    simulated + previewed sends, stubbed-wallet verified (22/22).
-3. Guardian key-rotation execution (2-of-3 recovery that actually rotates)
-   — v2 design in `GUARDIAN-ROTATION.md`; needs a redeploy decision.
+3. ~~Guardian key-rotation execution (2-of-3 recovery that actually
+   rotates)~~ — done 2026-12-31; v2 deployed, app wired, design and
+   residuals in `GUARDIAN-ROTATION.md`.
 4. ~~Encrypted seed backup (passphrase) and a trusted timestamp via the
    anchor transaction~~ — done 2026-12-31 (scrypt + AES-256-GCM; anchor
    event block time). Passkey backup remains future work.
