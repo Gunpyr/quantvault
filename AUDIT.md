@@ -240,3 +240,25 @@ hand-picked sites are unexplored.
 
 ## Round 39 — 2026-12-31 23:14 WAT clipboard / share-sheet async races
 17 assertions, delayed stubbed clipboard/share with controlled completion order. Pre-fix PASS 8 FAIL 9. Fixed: copy/share handlers held no busy lock and no snapshot, so a slow copySeed/copyEnc completing after identity replacement set seedSaved=true for the new identity (beforeunload disarmed, overwrite-confirm skipped — silent identity loss), stale copyProof/shareProof claimed the cleared proof was copied/shared, and two copies completing out of order left the seed in the clipboard under a "Proof JSON copied" status. Now one copy/share at a time, identitySeq/seed/blob/proof snapshots on completion ("previous identity/proof" wording, seedSaved only for the identity actually copied), execCommand fallback textarea aria-hidden with focus/selection restored. 17/17 pass, fuzz-deep/csp 20/20/supply 43/43/print-share 13/13 regression, unslop 0. Bundle rebuilt+inlined index.html 122,724B, CSP hashes regenerated, sw VERSION + footer stamp clipboard-races. Residual: resolved clipboard write trusted (no read-back permission prompt); hanging clipboard/share holds the copy guard until it settles. No deploy/spend/register; parent upload index.html/sw.js/app/scripts/AUDIT/ledger.
+
+## V3 deployment (2026-12-31 23:27 WAT)
+
+Burner topped up on X Layer (bridge done by Festus): live balance before
+deploy 0.000096922553821111 OKB, gasPrice 20,000,001 wei, deploy estimate
+1,602,680 gas = 0.0000320536 OKB. Deployed v3
+0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a, tx
+0xbea471e7402fd4aa2068e79fff56a2b21d0542647399c929768b5ad936e38d77,
+block 79986992, gasUsed 1,588,902, onchain code byte-identical (7,101 B).
+Genesis anchor tx 0x8f183bbea7873e24d74c899cca6fb7e4bc957a83fb72afa9d0ea8bd31ee0651c
+block 79987068, work id 0xbf01690a4f8c12a586f52fb48d2719f46a1dbd181d45c68345ea0bb7914b6504.
+Post-deploy check 11/11 (real ML-DSA manifest+claim sim, tampered
+manifest/claim revert, fingerprint bound, zero score/pending/successor).
+Burner after genesis 0.000057744511862209 OKB.
+App wired v3 first: claim-bound anchor (seed required), v3+v2+v1 lookups
+earliest wins, license 95/5 preview, withdraw UI, passport v3+v2+v1+total
++pending, coin/guardians/rotation to v3. Bundle rebuilt stamp v3-live,
+CSP hashes regenerated. Regressions: quantvault-v3 93/93, roadmap-wiring
+26/26 (updated to v3 selector/target), fuzz-deep errors [], csp-embedding
+20/20, supply-chain 43/43, hostile-errors 22/22, address-checksum 25/25,
+clipboard-share-races 17/17, unslop detector 0. Registration draft updated
+v3 first, demo v2, NOT submitted, awaiting Festus exact-field approval.

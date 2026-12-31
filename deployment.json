@@ -18,5 +18,17 @@
     "date": "2026-12-31T08:16:51.718Z",
     "compiler": "solc 0.8.39, optimizer runs=1, viaIR, metadata bytecodeHash none"
   },
-  "compiler": "solc 0.8.39, optimizer runs=200"
+  "compiler": "solc 0.8.39, optimizer runs=200",
+  "v3": {
+    "contract": "0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a",
+    "tx": "0xbea471e7402fd4aa2068e79fff56a2b21d0542647399c929768b5ad936e38d77",
+    "deployer": "0xb4744F4335cb3C38b683814f98c15ff616cA06de",
+    "block": 79986992,
+    "gasUsed": "1588902",
+    "date": "2026-12-31T22:27:09.529Z",
+    "compiler": "solc 0.8.39, optimizer runs=1, viaIR, metadata bytecodeHash none",
+    "anchorTx": "0x8f183bbea7873e24d74c899cca6fb7e4bc957a83fb72afa9d0ea8bd31ee0651c",
+    "anchorId": "0xbf01690a4f8c12a586f52fb48d2719f46a1dbd181d45c68345ea0bb7914b6504",
+    "anchorBlock": 79987068
+  }
 }

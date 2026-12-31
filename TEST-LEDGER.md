@@ -406,3 +406,9 @@ Post-fix PASS 17 FAIL 0 pageerrors []. Regression: fuzz-deep errors [], csp-embe
 Residual: a clipboard write that resolves is trusted (reading it back would need clipboard-read permission, a worse prompt); a hanging clipboard/share holds copyBusy until it settles, same shape as the hanging-wallet residual. Contract unchanged, no deploy/spend/register.
 Parent: upload index.html, sw.js, app/main.js, app/bundle.js, scripts/clipboard-share-races.mjs, scripts/print-share.mjs, AUDIT.md, TEST-LEDGER.md.
 Unused levels remaining: none from prior lists — next runs invent new ones.
+
+## V3 deploy + wiring (2026-12-31)
+- deploy-v3-mainnet check: balance 0.000096922553821111 OKB, estimate 1,602,680 gas, sufficient
+- deploy tx 0xbea471e7402fd4aa2068e79fff56a2b21d0542647399c929768b5ad936e38d77 block 79986992 gasUsed 1588902 code byte-identical
+- post-deploy-v3-check --genesis 11/11, genesis tx 0x8f183bbea7873e24d74c899cca6fb7e4bc957a83fb72afa9d0ea8bd31ee0651c
+- quantvault-v3 93/93; roadmap-wiring 26/26; fuzz-deep []; csp 20/20; supply-chain 43/43; hostile 22/22; checksum 25/25; clipboard 17/17; unslop 0

@@ -14,8 +14,10 @@ your device.
 - **Repo:** https://github.com/Gunpyr/quantvault
 - **Demo video:** [54.9s walkthrough](demo/quantvault-demo.mp4) (1280x720)
 - **Logo:** [`assets/logo-256.png`](assets/logo-256.png) (256x256)
-- **Contract v2 (X Layer mainnet, chain 196):** [`0x0D1eE60cD7d639604575207dB46A2464c2DdF430`](https://www.oklink.com/xlayer/address/0x0D1eE60cD7d639604575207dB46A2464c2DdF430)
-  (guardian recovery rotation live; app points here)
+- **Contract v3 (X Layer mainnet, chain 196):** [`0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a`](https://www.oklink.com/xlayer/address/0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a)
+  (claim-bound anchor, anti-Sybil passport, pull payments, guardian rotation; app points here)
+- **Contract v2:** [`0x0D1eE60cD7d639604575207dB46A2464c2DdF430`](https://www.oklink.com/xlayer/address/0x0D1eE60cD7d639604575207dB46A2464c2DdF430)
+  (v2 anchors/licenses remain readable and licensable; state did not migrate)
 - **Contract v1:** [`0xDD37485655735aC8A87d1f6a9e114F58FF662083`](https://www.oklink.com/xlayer/address/0xDD37485655735aC8A87d1f6a9e114F58FF662083)
   (v1 anchors/licenses remain readable and licensable; state did not migrate)
 
@@ -50,10 +52,11 @@ quantum-resistant identity.
    196, anchor a sealed work (`anchor`, trusted block timestamp), buy a
    license by work ID (`license`, exact price read from the contract), read
    your onchain passport score, and register creator coin + three guardian
-   addresses (`setCoin` / `setGuardians`). License/anchor lookups check both
-   contracts: if a work was anchored on both, the conflict is shown and the
-   earliest anchor wins (anchoring is permissionless, so a later anchor may
-   be a copy). Every send is simulated with
+   addresses (`setCoin` / `setGuardians`). License/anchor lookups check v3, v2 and v1:
+   if a work was anchored on more than one, the conflict is shown and the
+   earliest anchor wins. On v3 only the seed holder can anchor (claim
+   signature binds wallet, work and terms), so a shared proof cannot be
+   front-run; v1/v2 anchoring was permissionless. Every send is simulated with
    `eth_call`, gas-estimated, shown as a preview and confirmed in the app
    before the wallet is asked; a reverting call never reaches the wallet.
 6. **Encrypted seed backup** — scrypt (N=2^17) + AES-256-GCM passphrase
@@ -62,18 +65,18 @@ quantum-resistant identity.
    page does not freeze, and malformed-backup rejections burn a dummy
    scrypt so their timing matches a wrong passphrase. No reset if the
    passphrase is forgotten.
-7. **Guardian recovery rotation (v2)** — 2 of 3 guardians propose/approve
+7. **Guardian recovery rotation (v3)** — 2 of 3 guardians propose/approve
    moving your account bindings (passport score, creator coin, guardians)
    to a new account, with a 48-hour timelock, owner veto any time before
    execution, per-guardian 7-day proposal cooldown, and an optional
-   guardian-asserted fingerprint successor link. Old v2-anchored works then
-   pay the new account (v1 works still pay their original creator on v1). It cannot recover a lost PQ seed.
-8. **Trusted anchor timestamp** — check any proof against both contracts: if
+   guardian-asserted fingerprint successor link. Old v3-anchored works then
+   pay the new account (v2/v1 works still pay under their own contracts). It cannot recover a lost PQ seed.
+8. **Trusted anchor timestamp** — check any proof against v3, v2 and v1: if
    anchored, the app reports the earliest `Anchored` event's block time
    (event logs are identity-checked and scanned in 100-block chunks from the
    deployment blocks, the RPC range cap, with no scan cap — the full range
    is searched, ends first, with progress shown), clearly separated from the proof's
-   self-asserted signed time. A work anchored on both contracts shows both
+   self-asserted signed time. A work anchored on several contracts shows all
    anchors with a conflict warning.
 
 The app is installable and works offline after first load: Chromium
@@ -116,15 +119,19 @@ X Layer mainnet (196)
         |
         |  deployed contract below
         v
-contracts/QuantVaultV2.sol   (v1: contracts/QuantVault.sol)
-  verifyPQ()   length-checked staticcall to the ML-DSA-65 precompile (internal in v2)
-  anchor()     records a work; id/manifest hash/fingerprint are derived
-               onchain from the signed manifest, never caller-chosen,
-               so a signature cannot be replayed onto another work
-  license()    buyer pays the creator exactly the anchored price,
-               excess refunded, nothing trapped; royalty bps recorded
-               for resale; double-license and self-license revert
-  passport     soulbound score (no transfer function exists)
+contracts/QuantVaultV3.sol   (v2/v1 kept readable)
+  verifyPQ()   length-checked staticcall to the ML-DSA-65 precompile (internal)
+  anchor()     records a work; a second PQ claim signature binds wallet,
+               chain, contract, manifest, fingerprint, price and royalty,
+               so only the seed holder can anchor and proofs cannot be
+               front-run; fingerprint binds to its first account
+  license()    buyer pays at least the anchored price; creator current
+               account is credited 95% as a pull balance, 5% stays locked
+               backing passport points, excess credited back to buyer;
+               royalty bps recorded; double/self-license revert
+  withdraw()   pays pending pull balance to current rotation successor
+  passport     soulbound score from paid licenses only (anchoring earns
+               nothing; capped, diminishing per buyer, cost-backed)
   setCoin() / setGuardians()   creator coin URL + 2-of-3 guardians
   propose/approve/cancel/executeRotation()
                2-of-3 guardian recovery, 48h timelock, owner veto;
@@ -163,7 +170,7 @@ second RPC instead of being reported as a verdict.
     signature and false for a tampered manifest; anchored work id
     `0x91d5861bdec4d4e34e825fa9aaa3cfc085978143905886219fe2174e67e6164a`,
     passport score 25)
-  - The app sends real transactions to v2 (below), and reads/licenses v1 works (anchor / license / setCoin /
+  - The app sends real transactions to v3 (below), and reads/licenses v2/v1 works (anchor / license / setCoin /
     setGuardians) through the user's own wallet, each simulated and
     previewed first. No transaction has been sent from the app yet in
     testing — wiring is verified against a stubbed wallet/RPC.
@@ -179,10 +186,7 @@ second RPC instead of being reported as a verdict.
     reverts, non-guardian propose reverts. No v2 anchor transaction yet:
     the deployer balance after deployment covers no further transaction,
     so the first v2 anchor will be a user's.
-  - V1 state did not migrate. V1 anchors/licenses/scores stay on v1; the
-    app checks both contracts for license and anchor-timestamp lookups
-    (earliest anchor wins, conflicts shown), and shows both passport scores
-    plus their total. New anchors, coin and guardians go to v2.
+  - V1 state did not migrate; v2 state likewise stays on v2 (see v3 below).
   - Two colluding/compromised guardians can rotate an account whose owner
     never vetoes within 48 hours. That is inherent to social recovery:
     pick guardians you trust. The fingerprint successor link is
@@ -192,29 +196,33 @@ second RPC instead of being reported as a verdict.
     internal (read them from `CoinSet`/`GuardiansSet`/`Licensed` events),
     has no approval event (read `pendingRotation`), and `setCoin` enforces
     https prefix + length onchain while the app validates the full URL.
-- **V3 contract built and tested, NOT deployed.** `contracts/QuantVaultV3.sol`
-  fixes the v2 residuals: PQ-signed anchor claim binding account +
-  fingerprint + terms (a proof-sharer cannot front-run), passport score
-  only from paid licenses backed by a 5% locked fee with diminishing
-  per-buyer points and caps (anchoring earns nothing), pull payments (a
-  rejecting payee cannot brick a license), and rotation guards against
-  already-rotated accounts, cycles and old-account anchoring. Local-EVM
-  adversarial suite 93/93 (`scripts/quantvault-v3.mjs`). Deployment is
-  gated on the burner balance: live estimate 1,602,680 gas =
-  0.0000320536 OKB, burner holds 0.0000003810 OKB, exact shortfall
-  0.0000316727 OKB (2026-12-31). Until it is funded and deployed the app
-  stays on v2; full design, numbers and deploy-time app wiring in
-  [`V3.md`](V3.md).
+- **V3 contract IS deployed on X Layer mainnet**, 2026-12-31, app wired to it:
+  - Contract v3: [`0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a`](https://www.oklink.com/xlayer/address/0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a)
+  - Deploy tx: [`0xbea471e7402fd4aa2068e79fff56a2b21d0542647399c929768b5ad936e38d77`](https://www.oklink.com/xlayer/tx/0xbea471e7402fd4aa2068e79fff56a2b21d0542647399c929768b5ad936e38d77)
+    (block 79986992, 1,588,902 gas, onchain code byte-identical, 7,101 bytes)
+  - Genesis anchor tx: [`0x8f183bbea7873e24d74c899cca6fb7e4bc957a83fb72afa9d0ea8bd31ee0651c`](https://www.oklink.com/xlayer/tx/0x8f183bbea7873e24d74c899cca6fb7e4bc957a83fb72afa9d0ea8bd31ee0651c)
+    (block 79987068, work id `0xbf01690a4f8c12a586f52fb48d2719f46a1dbd181d45c68345ea0bb7914b6504`; anchor simulation verified a real
+    ML-DSA-65 manifest + claim signature, tampered manifest/claim reverted,
+    fingerprint bound to deployer, zero score/pending/successor state;
+    `scripts/post-deploy-v3-check.mjs` 11/11)
+  - Fixes v2 residuals: PQ-signed anchor claim binding account + fingerprint
+    + terms (proof-sharer cannot front-run), passport score only from paid
+    licenses backed by a 5% locked fee with diminishing per-buyer points and
+    caps (anchoring earns nothing), pull payments with withdraw UI (rejecting
+    payee cannot brick a license), rotation guards against already-rotated
+    accounts, cycles and old-account anchoring. Local-EVM suite 93/93.
+  - V1/V2 state did not migrate. Lookups check v3+v2+v1, earliest anchor
+    wins, conflicts shown; passport shows v3+v2+v1 and total. New anchors,
+    coin, guardians and rotation go to v3. Design in [`V3.md`](V3.md).
 - **Anchor before sharing a proof widely (v1/v2).** The signature binds the
   manifest, not the anchoring EVM account: anyone holding a proof could
   anchor it first under their own account, and the creator's later anchor
   would revert. Anchoring proves this PQ key signed this manifest, not
-  that the anchoring account is the creator. V3 (above) closes this once
-  deployed.
+  that the anchoring account is the creator. V3 closes this for new anchors.
 - **Passport score is gameable (v1/v2).** It is a reputation signal, not
   proof of identity; anchoring proves a signature, not authorship, truth,
-  or originality, and a copier could anchor a stolen manifest first. V3
-  makes score cost-backed once deployed.
+  or originality, and a copier could anchor a stolen manifest first on v1/v2.
+  V3 score is cost-backed (5% locked, capped, diminishing).
 - **Seed backup:** plaintext export still exists (whoever holds it holds
   the identity); encrypted passphrase backup (scrypt + AES-256-GCM) is now
   offered and preferred. A weak passphrase is the weak point; no passkey yet.
@@ -290,7 +298,7 @@ Highlights:
   canonicalisation pitfalls documented.
 - Round 28: V3 contract residuals, 93/93 local EVM — claim-signature anchor
   binding, cost-backed passport, pull payments, rotation edges. Built and
-  tested, NOT deployed (burner shortfall recorded in `V3.md`).
+  tested, then deployed + app wired 2026-12-31 (see Honest status).
 - Round 29: keyboard-only full journey, 41/41 — skip link, full Tab order,
   Space/Enter activation, dialog trap; confirm preview made
   keyboard-scrollable and post-send focus lands on the output region.
@@ -367,8 +375,8 @@ node scripts/verify-all.mjs      # compile + local verify + mainnet probe
 node scripts/fuzz-deep.mjs       # deep fuzz regression
 node scripts/crypto-kat.mjs      # ML-DSA-65 Wycheproof vectors
 node scripts/contract-invariants.mjs  # local-EVM contract invariants
-node scripts/quantvault-v3.mjs        # V3 adversarial suite, 93/93 (not deployed)
-node scripts/deploy-v3-mainnet.mjs    # V3 deploy check-only: balance/gas/shortfall
+node scripts/quantvault-v3.mjs        # V3 adversarial suite, 93/93 (deployed, see deployment.json)
+node scripts/post-deploy-v3-check.mjs # V3 live checks (eth_call; --genesis anchors genesis)
 ```
 
 More suites live in `scripts/` (accessibility, concurrency, RPC injection,
