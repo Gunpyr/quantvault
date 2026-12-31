@@ -47,10 +47,28 @@ const timeNote=t=>{const ms=parseTime(t);
   if(ms!==null&&ms>Date.now()+5*60000)return '\nWARNING: signed time is in the future. It is self-asserted by the signer, not a trusted timestamp.';
   if(ms!==null&&ms<Date.UTC(2024,0,1))return '\nWARNING: signed time predates QuantVault and X Layer. It is self-asserted by the signer, not a trusted timestamp.';
   return ' (self-asserted by signer, not a trusted timestamp)'};
+// Screen-reader announcements: the status element ships aria-live="polite",
+// which overrides role="alert"'s implicit assertive — errors were queued
+// politely behind whatever the reader was saying. Set both, every time.
+// The announcement is the first line PLUS any warning lines: a bare
+// "VERIFIED" / "MAINNET VERIFIED" / "ANCHORED" hid the future-time,
+// single-source and conflict warnings on later lines from blind users.
+const announce=(st,msg,bad)=>{if(!st)return;
+  st.setAttribute('role',bad?'alert':'status');
+  st.setAttribute('aria-live',bad?'assertive':'polite');st.textContent=msg};
+const shortOf=msg=>{const lines=String(msg).split('\n');
+  const warn=lines.slice(1).filter(l=>/^(WARNING|Warning):/.test(l)||/Do not resend/.test(l));
+  return [lines[0].slice(0,160),...warn].join(' ').slice(0,600)};
 const out=(id,msg,cls,field,short)=>{const e=$(id);e.textContent='';const s=document.createElement('span');if(cls)s.className=cls;s.textContent=msg;e.append(s);
-  const st=$(id+'Status');if(st){st.setAttribute('role',cls==='bad'?'alert':'status');st.textContent=short||String(msg).split('\n')[0].slice(0,160)}
+  announce($(id+'Status'),short||shortOf(msg),cls==='bad');
   document.querySelectorAll('[aria-invalid="true"]').forEach(x=>x.removeAttribute('aria-invalid'));
-  if(field&&cls==='bad')$(field)?.setAttribute('aria-invalid','true')};
+  // Only the invalid field is described by the error: a static describedby
+  // on every sibling made screen readers read the last error as the
+  // description of unrelated fields sharing the status element.
+  document.querySelectorAll('input,textarea,select').forEach(x=>{
+    if(/Status$/.test(x.getAttribute('aria-describedby')||''))x.removeAttribute('aria-describedby')});
+  if(field&&cls==='bad'){const f=$(field);if(f){f.setAttribute('aria-invalid','true');
+    f.setAttribute('aria-describedby',id+'Status')}}};
 // Async ops lock every button whose state they read/write (coin draft is unrelated and stays live).
 // busyOp also guards programmatic dispatchEvent, which bypasses disabled. identitySeq/proof
 // snapshots stop a stale completion overwriting newer state if inputs change mid-flight.
@@ -319,12 +337,11 @@ async function wreq(method,params,outId){
   const remind=()=>{
     const secs=Math.round((Date.now()-t0)/1000);
     const st=$( (outId||'mintOut')+'Status');
-    if(st){st.setAttribute('role','status');
-      st.textContent='Still waiting for your wallet ('+method+', '+secs+'s). '+
+    if(st){announce(st,'Still waiting for your wallet ('+method+', '+secs+'s). '+
         'Open your wallet and check for a pending request. QuantVault stays locked '+
         'meanwhile so nothing can be sent twice.'+
         (method==='eth_sendTransaction'?
-          ' If you already approved, do not retry: check your wallet activity, the transaction may still submit.':'')}
+          ' If you already approved, do not retry: check your wallet activity, the transaction may still submit.':''),false)}
     waitTimer=setTimeout(remind,secs<20?15000:45000)};
   waitTimer=setTimeout(remind,5000);
   try{return await eth.request(params===undefined?{method}:{method,params})}
@@ -439,7 +456,18 @@ const STATE=['gen','exportSeed','copySeed','restore','sign','copyProof','sharePr
 // Status line only, without overwriting the output region (copying the seed/proof
 // must not erase the seed/proof being copied). On a phone, long-press selection of
 // 64 hex chars or ~10.5k of proof JSON inside a scrollable div is not a save path.
-const status=(id,msg,bad)=>{const st=$(id+'Status');if(st){st.setAttribute('role',bad?'alert':'status');st.textContent=msg}};
+// Progress updates (anchor event scan: one per 10-chunk wave, hundreds of
+// waves on a full scan) update the visible text every wave but announce at
+// most once per 10% bucket — otherwise the live region floods the reader
+// and the final verdict queues behind hundreds of progress messages.
+const progressBucket={};
+const status=(id,msg,bad)=>{const st=$(id+'Status');if(!st)return;
+  const m=!bad&&/^Searching anchor events \([^)]*\): (\d+) of (\d+)/.exec(msg);
+  if(m){const bucket=Math.floor(10*Number(m[1])/Math.max(1,Number(m[2])));
+    if(progressBucket[id]===bucket){st.setAttribute('aria-live','off');st.textContent=msg;return}
+    progressBucket[id]=bucket}
+  else delete progressBucket[id];
+  announce(st,msg,bad)};
 async function copyText(t){try{await navigator.clipboard.writeText(t);return true}catch{}
   const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
   document.body.append(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch{}ta.remove();return ok}
@@ -683,7 +711,7 @@ $('sign').onclick=()=>busy('sign','sign',STATE,async()=>{try{
   const msg=new TextEncoder().encode(canon(manifest));
   const sig=ml_dsa65.sign(msg,k.secretKey);
   proof={manifest,publicKey:hex(k.publicKey),signature:hex(sig)};works++;
-  out('signOut',`Signed${clockWarn}\n${JSON.stringify(manifest,null,1)}\nSignature: ${sig.length} bytes\nProof JSON (save to verify anywhere):\n${JSON.stringify(proof)}`,'ok',undefined,'Signed. Proof ready in signed proof output.');
+  out('signOut',`Signed${clockWarn}\n${JSON.stringify(manifest,null,1)}\nSignature: ${sig.length} bytes\nProof JSON (save to verify anywhere):\n${JSON.stringify(proof)}`,'ok',undefined,'Signed. Proof ready in signed proof output.'+(clockWarn?' '+clockWarn.trim():''));
 }catch(e){out('signOut','Sign failed: '+e.message,'bad')}});
 // Returns the exact signed bytes that verified ({msg,legacy,pk}), or null.
 // Legacy proofs signed JSON.stringify(manifest) in construction order; the
@@ -1146,7 +1174,9 @@ $('rotRead').onclick=()=>busy('rotation','rotRead',['rotRead'],async()=>{try{
 // and the filename silently overrode an edited title.
 const fileInput=$('file');
 function showFile(extra=''){const f=fileInput.files[0]||pendingFile;
-  $('fileInfo').textContent=f?`Selected: ${disp(f.name)} (${f.size} bytes). Signing seals this file, not the pasted text.${extra}`
+  // Name the title-field copy in the announcement: it happens silently
+  // otherwise, and a screen-reader user never sees the field change.
+  $('fileInfo').textContent=f?`Selected: ${disp(f.name)} (${f.size} bytes). Signing seals this file, not the pasted text. Title field set to "${disp($('title').value)}".${extra}`
     :'No file selected. Signing seals the pasted text.';
   $('clearFile').hidden=!f}
 function loadFile(f,extra){try{const dt=new DataTransfer();dt.items.add(f);fileInput.files=dt.files;pendingFile=null}
@@ -1209,9 +1239,12 @@ if(navigator.serviceWorker&&(location.protocol==='https:'||location.hostname==='
     if(!hadController){hadController=true;return} // first install claim
     if(updateShown)return;updateShown=true;
     const bar=document.createElement('div');bar.className='updatebar';bar.setAttribute('role','status');
-    bar.textContent='A new QuantVault version is ready. Save your seed backup and proof first, then reload. ';
     const btn=document.createElement('button');btn.type='button';btn.textContent='Reload now';
-    btn.onclick=()=>location.reload();bar.append(btn);document.body.prepend(bar)});
+    btn.onclick=()=>location.reload();document.body.prepend(bar);
+    // Insert the live region empty, fill it a tick later: a role=status
+    // element inserted already carrying its text is not announced.
+    setTimeout(()=>{bar.textContent='A new QuantVault version is ready. Save your seed backup and proof first, then reload. ';
+      bar.append(btn)},50)});
   navigator.serviceWorker.register('sw.js').then(reg=>{
     setInterval(()=>{reg.update().catch(()=>{})},60*60*1000); // long-lived tabs poll hourly
     document.addEventListener('visibilitychange',()=>{
