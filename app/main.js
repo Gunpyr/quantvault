@@ -411,6 +411,16 @@ const confirmOverwrite=async()=>!seed||(seedSaved&&!works)||await askConfirm(
   (works?`${works} signed work(s) and the current proof will be cleared.`:'The current identity will be replaced.'),
   'Replace identity','Cancel: keep current identity');
 addEventListener('beforeunload',e=>{if(seed&&!seedSaved){e.preventDefault();e.returnValue=''}});
+// Browser form restoration resurrects typed field values on back/forward
+// navigation even though identity/proof are memory-only and gone: guardian
+// addresses and sealed text reappeared on a fresh page. Reset every control
+// to its shipped default on pageshow (initial load included; nothing legit
+// is typed before it). autocomplete="off" + password-manager ignore hints
+// in the markup cover form-history suggestions and manager cross-filling.
+addEventListener('pageshow',()=>{const d={title:'My work',price:'0.01',royalty:'10'};
+  for(const id of['importSeed','encPass','encBackup','title','text','proofIn','price',
+    'royalty','workId','coin','guardians','rotOld','rotNew','rotOldFp','rotNewFp']){
+    const el=$(id);if(el)el.value=d[id]||''}});
 $('gen').onclick=()=>busy('identity','gen',STATE,async()=>{try{
   if(!globalThis.crypto?.getRandomValues)
     return out('idOut','Secure random is unavailable in this browser, so no identity can be generated here. Use a current browser over https.','bad');
