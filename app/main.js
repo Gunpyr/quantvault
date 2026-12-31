@@ -127,7 +127,8 @@ $('confirmDlg').onclick=e=>{ // backdrop click cancels
 // ---- Roadmap 2: wallet wiring to the deployed contract (chain 196) ----
 // Every send is simulated (eth_call), gas-estimated, shown as a preview and
 // confirmed here before the wallet is asked. Nothing is sent on a failed sim.
-const CONTRACT='0x0D1eE60cD7d639604575207dB46A2464c2DdF430'; // v2: guardian rotation live
+const CONTRACT='0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a'; // v3: claim-bound anchor, anti-Sybil passport, pull payments
+const CONTRACT_V2='0x0D1eE60cD7d639604575207dB46A2464c2DdF430'; // v2 anchors/licenses stay readable
 const CONTRACT_V1='0xDD37485655735aC8A87d1f6a9e114F58FF662083'; // v1 anchors/licenses stay readable
 const EXPLORER='https://www.oklink.com/xlayer';
 let walletAddr=null,walletProvider=null,walletName='',walletPickTouched=false;
@@ -215,7 +216,7 @@ const REVERTS={'0x846ec056':'Exists: this work is already anchored','0x6e549e59'
  '0xb0782df7':'Cooldown: guardian proposal cooldown is still running','0x101f817a':'AlreadyApproved: this guardian already approved',
  '0x0f8f908b':'NeedApprovals: rotation needs 2 guardian approvals','0x58f04633':'NoRotation: no pending rotation',
  '0x5d268629':'Refund: excess payment refund failed','0x498e4e2c':'RotatedAway: this account has rotated to a successor',
- '0x537a924c':'Pay: payment to the creator failed','0xef6d0f02':'NotGuardian: caller is not a guardian',
+ '0x537a924c':'Pay: payment failed (pending balance intact on v3)','0xda7557bc':'NoPending: no pending withdrawal balance','0xef6d0f02':'NotGuardian: caller is not a guardian',
  '0xed3ba6a6':'Reentrant: reentrant call blocked','0x085de625':'TooEarly: 48-hour timelock has not passed'};
 function decodeRevert(data){ // error.data: v2 custom error, v1 Error(string), or Panic(uint256)
   if(typeof data!=='string'||!/^0x[0-9a-fA-F]{8}/.test(data))return '';
@@ -468,7 +469,7 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
       return{hash,block:rc.blockNumber,timestamp:blockTimeISO(blk,rc.blockNumber)}}}
   throw new Error('Sent but not confirmed within 2 minutes. Check '+EXPLORER+'/tx/'+hash)}
 
-const STATE=['gen','exportSeed','copySeed','restore','sign','copyProof','shareProof','verify','tamper','onchain','mint','passport','clearFile','connectWallet','anchorBtn','buyLicense','checkAnchor','exportEnc','copyEnc','restoreEnc','readPassport','coinBtn','rotPropose','rotApprove','rotCancel','rotExecute','rotRead'];
+const STATE=['gen','exportSeed','copySeed','restore','sign','copyProof','shareProof','verify','tamper','onchain','mint','passport','clearFile','connectWallet','anchorBtn','buyLicense','checkAnchor','exportEnc','copyEnc','restoreEnc','readPassport','withdrawBtn','coinBtn','rotPropose','rotApprove','rotCancel','rotExecute','rotRead'];
 // Status line only, without overwriting the output region (copying the seed/proof
 // must not erase the seed/proof being copied). On a phone, long-press selection of
 // 64 hex chars or ~10.5k of proof JSON inside a scrollable div is not a save path.
@@ -876,21 +877,29 @@ $('mint').onclick=()=>{ // local preview of the anchor terms (no wallet, no send
   const v=verifiedMsg(proof);if(!v)return out('mintOut','Current proof does not verify. Sign again.','bad');
   out('mintOut','Anchor preview (nothing sent yet)\nWork: '+disp(proof.manifest.title)+
     '\nWork ID: '+workIdOf(v.msg,v.pk)+'\nLicense price: '+fmtOKB(wei)+' OKB, Royalty: '+(bps/100)+'%'+
-    '\nAnchoring records this work onchain and gives a trusted timestamp. Use Anchor onchain to send it.'+
-    '\nAnchor before sharing the proof widely: anyone holding the proof could anchor it first under their own account.','ok')};
+    '\nAnchoring on v3 records this work onchain and gives a trusted timestamp. Only the seed holder can anchor: the app signs a claim binding your wallet, this work and these terms, so a proof-sharer cannot front-run you.'+
+    '\nLicense split on v3: creator receives 95% as a withdrawable balance, 5% stays locked backing passport points. Anchoring itself earns no score.','ok')};
 $('anchorBtn').onclick=()=>busy('anchor','anchorBtn',STATE,async()=>{try{
   if(!proof)return out('mintOut','Sign first.','bad');
   const wei=parseOKB($('price').value),bps=parseRoyaltyBps($('royalty').value);
   if(wei===null)return out('mintOut','Price must be an exact decimal amount of OKB, up to 18 decimal places.','bad','price');
   if(bps===null)return out('mintOut','Royalty must be 0-100%, up to 2 decimal places.','bad','royalty');
   const p=proof,v=verifiedMsg(p);if(!v)return out('mintOut','Current proof does not verify. Sign again.','bad');
+  if(!keys||hex(keys.publicKey)!==p.publicKey.toLowerCase())
+    return out('mintOut','Restore your seed to anchor on v3: anchoring needs the identity secret key to sign the claim binding your wallet to this work. An imported proof alone can verify, but cannot anchor. Nothing was sent.','bad');
+  if(!walletAddr)await connectWallet('mintOut');
   const id=workIdOf(v.msg,v.pk);
-  const data=callData('anchor(uint256,uint16,bytes,bytes,bytes)',
-    [word(wei),word(BigInt(bps)),null,null,null],
-    [encBytes(unhex(p.publicKey)),encBytes(unhex(p.signature)),encBytes(v.msg)]);
+  const claim=new Uint8Array([...keccak_256(new TextEncoder().encode('QuantVaultV3 anchor claim')),
+    ...unhex(word(BigInt(196))),...unhex(CONTRACT.slice(2)),...unhex(walletAddr.slice(2)),
+    ...keccak_256(v.msg),...keccak_256(v.pk),...unhex(word(wei)),...unhex(word(BigInt(bps)).slice(60))]);
+  const claimSig=ml_dsa65.sign(claim,keys.secretKey);
+  const data=callData('anchor(uint256,uint16,bytes,bytes,bytes,bytes)',
+    [word(wei),word(BigInt(bps)),null,null,null,null],
+    [encBytes(unhex(p.publicKey)),encBytes(unhex(p.signature)),encBytes(v.msg),encBytes(claimSig)]);
   const r=await sendTx('mintOut','Anchor',data,BigInt(0),
-    ['Action: anchor work "'+disp(p.manifest.title)+'"','Work ID: '+id,
-     'License price: '+fmtOKB(wei)+' OKB, Royalty: '+(bps/100)+'%']);
+    ['Action: anchor work "'+disp(p.manifest.title)+'" on v3','Work ID: '+id,
+     'License price: '+fmtOKB(wei)+' OKB, Royalty: '+(bps/100)+'%',
+     'Creator receives 95% of each license as a withdrawable balance; 5% stays locked backing passport points. Anchoring earns no score.']);
   out('mintOut','ANCHORED on X Layer mainnet\nWork ID: '+id+'\nTx: '+EXPLORER+'/tx/'+r.hash+
     (r.timestamp?'\nTrusted timestamp (block time): '+r.timestamp:
       '\nBlock: '+r.block+' (block time unavailable from RPC; the anchor itself is confirmed)')+
@@ -904,19 +913,19 @@ $('anchorBtn').onclick=()=>busy('anchor','anchorBtn',STATE,async()=>{try{
 // timestamp as trusted and route license money to them. Earliest anchor wins,
 // with the conflict shown. Tuples are parsed strictly: a malformed return is
 // a lookup failure, never "not anchored".
-const DEPLOY_BLOCK={v2:79935974,v1:79929572};
+const DEPLOY_BLOCK={v3:79986992,v2:79935974,v1:79929572};
 async function workAt(version,id,ctx){
-  const target=version==='v2'?CONTRACT:CONTRACT_V1;
+  const target=version==='v3'?CONTRACT:version==='v2'?CONTRACT_V2:CONTRACT_V1;
   let r;
   try{r=await ethCall(callData('works(bytes32)',[id.slice(2)],[]),undefined,undefined,target)}
   catch(e){return{state:'error',version,error:e.message}}
   const malformed={state:'malformed',version,error:'malformed works() data from RPC'};
-  const want=version==='v2'?258:386; // 0x + 4 / 6 exact words
+  const want=version==='v1'?386:258; // 0x + 4 (v3/v2) / 6 (v1) exact words
   if(typeof r!=='string'||r.length!==want||!/^0x[0-9a-fA-F]+$/.test(r))return malformed;
   const w=wordsOf(r.toLowerCase());
   if(w[0].slice(0,24)!=='0'.repeat(24))return malformed; // address top bytes must be zero
   const creator='0x'+w[0].slice(24);
-  const bpsW=version==='v2'?w[1]:w[4],fpW=version==='v2'?w[2]:w[2],
+  const bpsW=version==='v1'?w[4]:w[1],fpW=w[2],
         priceW=w[3],mhW=version==='v1'?w[1]:null;
   const bps=BigInt('0x'+bpsW);
   if(bps>BigInt(10000))return malformed;
@@ -932,9 +941,9 @@ async function workAt(version,id,ctx){
   return{state:'found',version,target,creator,bps:Number(bps),price:BigInt('0x'+priceW),
     fingerprint:fpW,manifestHash:mhW}}
 async function findWork(id,ctx){
-  const both=await Promise.all([workAt('v2',id,ctx),workAt('v1',id,ctx)]);
-  return{found:both.filter(x=>x.state==='found'),
-    problems:both.filter(x=>x.state==='error'||x.state==='malformed')
+  const all=await Promise.all([workAt('v3',id,ctx),workAt('v2',id,ctx),workAt('v1',id,ctx)]);
+  return{found:all.filter(x=>x.state==='found'),
+    problems:all.filter(x=>x.state==='error'||x.state==='malformed')
       .map(x=>x.version+' lookup '+(x.state==='malformed'?'returned malformed data':'failed')+': '+x.error)}}
 // Anchored event lookup. Both RPCs cap eth_getLogs at a 100-block range, so
 // scan in 100-block chunks from the deployment block and from the chain head
@@ -1042,32 +1051,32 @@ $('buyLicense').onclick=()=>busy('license','buyLicense',STATE,async()=>{try{
   if(!found.length){
     if(problems.length)return out('mintOut','License failed: could not verify this work ('+
       problems.join('; ')+'). Nothing was sent.','bad','workId');
-    return out('mintOut','No anchored work with that ID on the v2 or v1 contract.','bad','workId')}
+    return out('mintOut','No anchored work with that ID on the v3, v2 or v1 contract.','bad','workId')}
   let wk=found[0];const notes=[];
   if(problems.length)notes.push('Warning: '+problems.join('; ')+
-    '. An earlier anchor on the other contract could not be ruled out.');
-  if(found.length===2){
-    // Both contracts hold this work: pay the earliest anchor, never silently
-    // the later one, and refuse to choose if earliest cannot be verified.
+    '. An earlier anchor on another contract could not be ruled out.');
+  if(found.length>1){
+    // Several contracts hold this work: pay the earliest anchor, never silently
+    // a later one, and refuse to choose if earliest cannot be verified.
     const evs=await Promise.all(found.map(w=>anchorEvent(w,id,null,
       (done,total)=>status('mintOut','Searching anchor events ('+w.version+'): '+done+' of '+total+' block ranges checked...'))));
     if(evs.some(e=>e.state!=='found'))
-      return out('mintOut','License failed: both contracts hold an anchor for this work (conflict): v2 by '+
-        found[0].creator+', v1 by '+found[1].creator+'. The earliest anchor could not be '+
+      return out('mintOut','License failed: multiple contracts hold an anchor for this work (conflict): '+
+        found.map(w=>w.version+' by '+w.creator).join(', ')+'. The earliest anchor could not be '+
         'verified from event logs, so no license was bought and nothing was sent. '+
-        'Check both contracts on the explorer before paying either creator.\n'+
-        EXPLORER+'/address/'+CONTRACT+'\n'+EXPLORER+'/address/'+CONTRACT_V1,'bad','workId');
-    const earliest=evs[0].blockNum<=evs[1].blockNum?0:1;
+        'Check the contracts on the explorer before paying any creator.\n'+
+        found.map(w=>EXPLORER+'/address/'+w.target).join('\n'),'bad','workId');
+    const earliest=evs.reduce((m,e,i)=>e.blockNum<evs[m].blockNum?i:m,0);
     wk=found[earliest];
-    notes.push('Warning: both contracts hold an anchor for this work (conflict). '+
+    notes.push('Warning: multiple contracts hold an anchor for this work (conflict). '+
       'Paying the earliest anchor ('+wk.version+', block '+evs[earliest].blockNum+'); '+
-      'the later anchor may be a copy.')}
+      'a later anchor may be a copy.')}
   if(rpcNoteSince(degradedAtStart))notes.push(rpcNoteSince(degradedAtStart).trim());
   const data=callData('license(bytes32)',[id.slice(2)],[]);
   const r=await sendTx('mintOut','License',data,wk.price,
     ['Action: buy license for work '+id+' ('+wk.version+' contract)','Creator: '+wk.creator,
      'Price: '+fmtOKB(wk.price)+' OKB, recorded royalty: '+(wk.bps/100)+'%'+
-     (wk.version==='v2'?'\nPaid to the creator current account if they rotated.':'')].concat(notes),wk.target);
+     (wk.version==='v3'?'\nCreator receives 95% as a withdrawable balance; 5% stays locked backing passport points. Any excess you send becomes your own withdrawable balance, not an instant refund.':wk.version==='v2'?'\nPaid to the creator current account if they rotated.':'')].concat(notes),wk.target);
   out('mintOut','LICENSED\nWork ID: '+id+'\nPaid: '+fmtOKB(wk.price)+' OKB (creator '+wk.creator+
     ', '+wk.version+' contract)\nTx: '+EXPLORER+'/tx/'+r.hash+
     (notes.length?'\n'+notes.join('\n'):''),'ok');
@@ -1086,31 +1095,31 @@ $('checkAnchor').onclick=()=>busy('anchorcheck','checkAnchor',['checkAnchor','ve
     if(stale())return out('verifyOut','Proof changed during anchor check. Run the check again for the current proof.','bad');
     if(problems.length)return out('verifyOut','Anchor check failed: could not verify the anchor ('+
       problems.join('; ')+'). This is not proof the work is unanchored.','bad');
-    return out('verifyOut','NOT ANCHORED: this proof verifies, but no anchor for work '+id+' exists on the v2 or v1 contract. Its signed time is self-asserted only.','bad')}
+    return out('verifyOut','NOT ANCHORED: this proof verifies, but no anchor for work '+id+' exists on the v3, v2 or v1 contract. Its signed time is self-asserted only.','bad')}
   const evs=await Promise.all(found.map(w=>anchorEvent(w,id,ctx,
     (done,total)=>status('verifyOut','Searching anchor events ('+w.version+'): '+done+' of '+total+' block ranges checked...'))));
   if(stale())return out('verifyOut','Proof changed during anchor check. Run the check again for the current proof.','bad');
   const lines=['ANCHORED on X Layer mainnet','Work: '+disp(p.manifest.title),'Work ID: '+id];
   found.forEach((wk,i)=>{lines.push('Anchored by: '+wk.creator+' ('+wk.version+' contract)');
     lines.push(eventLine(wk,evs[i]).text)});
-  if(found.length===2){
-    lines.push('WARNING: both contracts hold an anchor for this work (conflict). '+
-      'Anyone holding the proof could anchor it under their own account; the earlier anchor is the trusted one.');
+  if(found.length>1){
+    lines.push('WARNING: multiple contracts hold an anchor for this work (conflict). '+
+      'On v1/v2 anyone holding the proof could anchor it under their own account; on v3 only the seed holder can. The earliest anchor is the trusted one.');
     if(evs.every(e=>e.state==='found'&&e.iso)){
-      const earliest=evs[0].blockNum<=evs[1].blockNum?0:1;
+      const earliest=evs.reduce((m,e,i)=>e.blockNum<evs[m].blockNum?i:m,0);
       lines.push('Trusted timestamp (earliest anchor block time): '+evs[earliest].iso);
     }else lines.push('Earliest anchor cannot be established from the event data returned, so no single trusted timestamp is claimed.');
   }else if(evs[0].state==='found'&&evs[0].iso){
     lines.push('Trusted timestamp (anchor block time): '+evs[0].iso)}
   if(problems.length)lines.push('Warning: '+problems.join('; ')+
-    '. An anchor on the other contract could not be ruled out.');
+    '. An anchor on another contract could not be ruled out.');
   if(rpcNoteSince(degradedAtStart))lines.push(rpcNoteSince(degradedAtStart).trim());
   lines.push('Signed time in proof: '+p.manifest.time+' (self-asserted)');
   out('verifyOut',lines.join('\n'),'ok');
 }catch(e){out('verifyOut','Anchor check failed: '+e.message,'bad')}});
 $('passport').onclick=()=>busyOp?out('passOut','Wait for the current operation to finish, then preview.','bad'):
   out('passOut','Local passport preview (illustrative only, not your onchain score)\nSigned works this session: '+works+', Transferable: NO'+
-    '\nOnchain score comes from anchoring and paid licenses. Use Read onchain score with a connected wallet.','ok');
+    '\nOn v3 anchoring earns no score: points come only from paid licenses (5% locked, capped, diminishing per buyer). Use Read onchain score with a connected wallet.','ok');
 $('readPassport').onclick=()=>busy('passport','readPassport',['readPassport','connectWallet'],async()=>{try{
   if(!walletAddr)await connectWallet('passOut');
   else await assertWalletCurrent('passOut'); // never label a stale account's score as current
@@ -1121,18 +1130,35 @@ $('readPassport').onclick=()=>busy('passport','readPassport',['readPassport','co
     if(typeof r!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(r))
       throw new Error('malformed score response from RPC');
     return BigInt(r)};
-  const[v2,v1]=await Promise.allSettled([scoreWord(undefined),scoreWord(CONTRACT_V1)]);
-  if(v2.status==='rejected'&&v1.status==='rejected')
-    throw new Error('both score lookups failed ('+v2.reason.message+'; '+v1.reason.message+')');
+  const[v3,v2,v1]=await Promise.allSettled([scoreWord(undefined),scoreWord(CONTRACT_V2),scoreWord(CONTRACT_V1)]);
+  if([v3,v2,v1].every(r=>r.status==='rejected'))
+    throw new Error('all score lookups failed ('+[v3,v2,v1].map(r=>r.reason.message).join('; ')+')');
   const line=(label,r)=>r.status==='fulfilled'?label+r.value.toString():
     label+'unavailable (lookup failed: '+r.reason.message+')';
+  const pendR=await ethCall(callData('pendingWithdrawals(address)',[addrWord(acct)],[])).catch(()=>null);
+  const pend=typeof pendR==='string'&&/^0x[0-9a-fA-F]{64}$/.test(pendR)?BigInt(pendR):null;
   out('passOut','Onchain passport\nAccount: '+acct+'\n'+
-    line('Score (v2): ',v2)+'\n'+line('Score (v1, pre-rotation contract): ',v1)+
-    (v2.status==='fulfilled'&&v1.status==='fulfilled'?
-      '\nTotal: '+(v2.value+v1.value).toString():'')+
+    line('Score (v3, paid licenses only): ',v3)+'\n'+line('Score (v2): ',v2)+'\n'+line('Score (v1, pre-rotation contract): ',v1)+
+    ([v3,v2,v1].every(r=>r.status==='fulfilled')?
+      '\nTotal: '+(v3.value+v2.value+v1.value).toString():'')+
+    (pend!==null?'\nPending withdrawal (v3): '+fmtOKB(pend)+' OKB':'')+
     rpcNoteSince(degradedAtStart)+
     '\nSoulbound: no transfer function exists. Score is a signal, not proof of identity.','ok');
 }catch(e){out('passOut','Passport read failed: '+e.message,'bad')}});
+$('withdrawBtn').onclick=()=>busy('withdraw','withdrawBtn',STATE,async()=>{try{
+  if(!walletAddr)await connectWallet('passOut');
+  else await assertWalletCurrent('passOut');
+  await requireChain196();
+  const r0=await ethCall(callData('pendingWithdrawals(address)',[addrWord(walletAddr)],[]));
+  if(typeof r0!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(r0))throw new Error('malformed pending balance response from RPC');
+  const pend=BigInt(r0);
+  if(pend===BigInt(0))return out('passOut','No pending withdrawal balance on v3 for '+walletAddr+'. License proceeds (95%) and excess payments appear here.','bad');
+  const data=callData('withdraw(address)',[addrWord(walletAddr)],[]);
+  const r=await sendTx('passOut','Withdraw',data,BigInt(0),
+    ['Action: withdraw pending v3 balance','Account: '+walletAddr,'Amount: '+fmtOKB(pend)+' OKB',
+     'Paid to this account current rotation successor.']);
+  out('passOut','WITHDRAWN\nAmount: '+fmtOKB(pend)+' OKB\nTx: '+EXPLORER+'/tx/'+r.hash,'ok');
+}catch(e){out('passOut','Withdraw failed: '+e.message,'bad')}});
 $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try{
   let coin=$('coin').value.trim();const g=$('guardians').value.trim();
   if(coin.length>2048)return out('coinOut','Coin link too long (max 2048 chars).','bad','coin');
@@ -1168,10 +1194,10 @@ $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try
       ['Action: register 3 guardians','Guardians: '+parts.join(', '),
        'Note: 2 of these 3 guardians can rotate your account after a 48-hour timelock. You can veto any time before it executes. Pick people you trust.']);
     done.push('Guardians registered onchain: '+parts.join(', ')+'\nTx: '+EXPLORER+'/tx/'+r.hash+
-      '\nRecovery rotation is live on v2: 2-of-3 guardians, 48-hour timelock, owner veto.')}
+      '\nRecovery rotation is live on v3: 2-of-3 guardians, 48-hour timelock, owner veto.')}
   out('coinOut',done.join('\n'),'ok');
 }catch(e){out('coinOut',(done.length?'Partially saved:\n'+done.join('\n')+'\n':'')+'Save failed: '+e.message+(done.length?'\nDo not resend the completed step above; retry only the failed part.':''),'bad')}});
-// Guardian recovery rotation (v2): 2-of-3 propose/approve, 48h timelock,
+// Guardian recovery rotation (v3; v2 state stays readable): 2-of-3 propose/approve, 48h timelock,
 // owner veto, permissionless execute. Fingerprint link is guardian-asserted.
 const ZERO32='0'.repeat(64);
 function rotInputs(needNew){
