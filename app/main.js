@@ -91,10 +91,11 @@ function closeConfirm(v){
 $('confirmCancel').onclick=()=>closeConfirm(false);
 $('confirmSend').onclick=()=>closeConfirm(true);
 $('confirmDlg').oncancel=e=>{e.preventDefault();closeConfirm(false)}; // Esc
-$('confirmDlg').onkeydown=e=>{ // Tab trap: only Cancel/Send are stops (no dialog-body stop)
+$('confirmDlg').onkeydown=e=>{ // Tab trap: preview (scrollable, keyboard-readable), Cancel, Send
   if(e.key!=='Tab')return;e.preventDefault();
-  const next=document.activeElement===$('confirmCancel')?$('confirmSend'):$('confirmCancel');
-  next.focus()};
+  const stops=[$('confirmBody'),$('confirmCancel'),$('confirmSend')];
+  const i=stops.indexOf(document.activeElement);
+  stops[(i+(e.shiftKey?-1:1)+stops.length)%stops.length].focus()};
 $('confirmDlg').onclick=e=>{ // backdrop click cancels
   const d=$('confirmDlg'),r=d.getBoundingClientRect();
   if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)closeConfirm(false)};
@@ -169,22 +170,93 @@ async function rpcRaw(url,method,params){
       // could turn a reverting simulation into a passing one and waste gas.
       e.revert=j.error.code===3||/execution reverted|revert/i.test(m);throw e}
     return j.result}finally{clearTimeout(t)}}
-async function rpc(method,params){ // read-only; each endpoint chain-checked before first use
-  let lastErr;
-  for(const url of RPC_URLS){
-    try{
-      // The fallback endpoint's chain was never verified: its answers could
-      // come from another chain entirely. Prove 196 per endpoint, once.
-      if(method!=='eth_chainId'&&!(url===RPC_URLS[0]&&rpcChainOk.has(url))){
-        // Primary is re-proven by requireChain196 at each operation; the
-        // fallback is proven fresh every time it is actually used.
-        const c=await rpcRaw(url,'eth_chainId',[]);
-        if(typeof c!=='string'||c.toLowerCase()!=='0xc4')throw new Error('RPC endpoint is not chain 196');
-        if(url===RPC_URLS[0])rpcChainOk.add(url)}
-      const r=await rpcRaw(url,method,params);
-      if(method==='eth_chainId'&&url===RPC_URLS[0]&&typeof r==='string'&&r.toLowerCase()==='0xc4')rpcChainOk.add(url);
-      return r}catch(e){if(e&&e.revert)throw e;lastErr=e}}
-  throw new Error('could not reach X Layer RPC ('+(lastErr&&lastErr.message||'network')+')')}
+// Lying-RPC quorum: a well-formed answer from one endpoint used to be
+// trusted outright, so a lying primary could forge a verification, an
+// anchor, a score or a passing simulation. Every read now asks BOTH
+// endpoints in parallel and compares. Agreement is trusted; disagreement
+// is retried once (chain state can move between the two answers) and then
+// fails closed. One endpoint down degrades to single-source, counted in
+// rpcDegraded so callers can say so instead of claiming full verification.
+// A revert from one endpoint against success from the other is a
+// disagreement, never a reason to shop the simulation to the success.
+let rpcDegraded=0;
+const rpcNoteSince=n=>rpcDegraded>n?
+  '\nWarning: one X Layer RPC was unreachable, so part of this answer is single-source and was not cross-checked against the second RPC.':'';
+const normRpc=v=>{
+  if(typeof v==='string')return /^0x[0-9a-fA-F]*$/.test(v)?v.toLowerCase():v;
+  // Order-preserving: eth_getLogs returns canonical chain order from both
+  // endpoints, and sorting a huge (lying/broken) log set would freeze the
+  // page exactly when the answer is least trustworthy.
+  if(Array.isArray(v))return v.map(normRpc);
+  if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,normRpc(v[k])]));
+  return v};
+function rpcAgree(method,a,b){ // returns {ok,value} ; value is the merged answer
+  if(method==='eth_blockNumber'){
+    const hexOk=x=>typeof x==='string'&&/^0x[0-9a-fA-F]+$/.test(x);
+    if(!hexOk(a)||!hexOk(b))return{ok:false};
+    const x=BigInt(a),y=BigInt(b),d=x>y?x-y:y-x;
+    // Parallel heads differ by a block or two; a large gap is a stale or
+    // lying endpoint. Take the higher head so scans cover both claims.
+    return d<=BigInt(120)?{ok:true,value:'0x'+(x>y?x:y).toString(16)}:{ok:false}}
+  if(method==='eth_getTransactionReceipt'||method==='eth_getBlockByNumber'){
+    if(a===null||b===null)return(a===null&&b===null)?{ok:true,value:null}
+      :{ok:true,value:a===null?b:a,degraded:true}; // one endpoint behind the other
+    const pick=o=>method==='eth_getTransactionReceipt'?
+      {status:o&&o.status,blockNumber:o&&o.blockNumber,transactionHash:o&&o.transactionHash,blockHash:o&&o.blockHash}
+      :{number:o&&o.number,hash:o&&o.hash,timestamp:o&&o.timestamp};
+    return JSON.stringify(normRpc(pick(a)))===JSON.stringify(normRpc(pick(b)))?
+      {ok:true,value:a}:{ok:false}}
+  return JSON.stringify(normRpc(a))===JSON.stringify(normRpc(b))?{ok:true,value:a}:{ok:false}}
+// Settle both endpoint promises; if one succeeds and the other is still
+// pending after a grace period, treat the pending one as unreachable
+// (degraded) instead of holding the busy lock for its full 15s abort.
+function settleBoth(promises,graceMs){
+  return new Promise(resolve=>{
+    const out=new Array(promises.length);let settled=0,grace=null,done=false;
+    const finish=()=>{if(!done){done=true;clearTimeout(grace);resolve(out)}};
+    promises.forEach((pr,i)=>Promise.resolve(pr).then(
+      v=>{out[i]={status:'fulfilled',value:v}},
+      e=>{out[i]={status:'rejected',reason:e}}).then(()=>{
+        settled++;
+        if(settled===promises.length)return finish();
+        if(out.some(o=>o&&o.status==='fulfilled')&&!grace)
+          grace=setTimeout(()=>{promises.forEach((_,j)=>{
+            if(!out[j])out[j]={status:'rejected',reason:new Error('RPC timed out (quorum grace)')}});
+            finish()},graceMs||2500)}))})}
+async function rpcOnce(url,method,params){
+  // Prove chain 196 per endpoint before first use this session: an
+  // endpoint answering for another chain must never join the quorum.
+  if(method!=='eth_chainId'&&!rpcChainOk.has(url)){
+    const c=await rpcRaw(url,'eth_chainId',[]);
+    if(typeof c!=='string'||c.toLowerCase()!=='0xc4')throw new Error('RPC endpoint is not chain 196');
+    rpcChainOk.add(url)}
+  const r=await rpcRaw(url,method,params);
+  if(method==='eth_chainId'&&typeof r==='string'&&r.toLowerCase()==='0xc4')rpcChainOk.add(url);
+  return r}
+async function rpc(method,params){ // read-only quorum over both endpoints
+  for(let attempt=0;attempt<2;attempt++){
+    const res=await settleBoth(RPC_URLS.map(url=>rpcOnce(url,method,params)));
+    const ok=res.filter(r=>r.status==='fulfilled'),bad=res.filter(r=>r.status==='rejected');
+    if(ok.length===2){
+      const agree=rpcAgree(method,ok[0].value,ok[1].value);
+      if(agree.ok){if(agree.degraded)rpcDegraded++;return agree.value}
+      if(attempt===0)continue; // state may have moved between answers; ask again
+      const e=new Error('X Layer RPCs disagree on '+method+
+        '; neither answer was trusted. Retry, and check the explorer if it persists.');
+      e.disagreement=true;throw e}
+    if(ok.length===1){
+      if(bad[0].reason&&bad[0].reason.revert){
+        // One endpoint says this call reverts, the other says it succeeds.
+        if(attempt===0)continue;
+        const e=new Error('X Layer RPCs disagree on '+method+
+          ' (one reports a revert); nothing was trusted or sent.');
+        e.disagreement=true;e.revert=true;throw e}
+      rpcDegraded++;return ok[0].value}
+    const revert=bad.find(r=>r.reason&&r.reason.revert);
+    if(revert)throw revert.reason;
+    throw new Error('could not reach X Layer RPC ('+
+      (bad[0]&&bad[0].reason&&bad[0].reason.message||'network')+')')}}
+
 async function ethCall(data,from,value,target){return rpc('eth_call',[{to:target||CONTRACT,data,from:from||undefined,
   value:value?'0x'+value.toString(16):undefined},'latest'])}
 const wordsOf=h=>{h=String(h).replace(/^0x/,'');const w=[];for(let i=0;i+64<=h.length;i+=64)w.push(h.slice(i,i+64));return w};
@@ -193,32 +265,50 @@ async function requireChain196(){const c=await rpc('eth_chainId',[]);
 const chain196=c=>c===196||(typeof c==='string'&&c.toLowerCase()==='0xc4');
 // Wallets throw plain {code} objects as often as Errors; e.message alone
 // printed "undefined" to the user. Normalise every wallet failure here.
-async function wreq(method,params){
+async function wreq(method,params,outId){
   const eth=window.ethereum;
   if(!eth||typeof eth.request!=='function')throw new Error('No wallet found in this browser. Install a wallet extension or open QuantVault in a wallet browser, then connect.');
+  // A hanging wallet prompt holds the busy lock by design: releasing it
+  // would invite a double-send. What must not happen is silence. After 5s
+  // (then 20s, 45s, every 45s) say what is being waited on, where to look,
+  // and that the lock is deliberate. No timeout cancels the request: a
+  // send the wallet later approves must never look like it never happened.
+  const t0=Date.now();let waitTimer=null;
+  const remind=()=>{
+    const secs=Math.round((Date.now()-t0)/1000);
+    const st=$( (outId||'mintOut')+'Status');
+    if(st){st.setAttribute('role','status');
+      st.textContent='Still waiting for your wallet ('+method+', '+secs+'s). '+
+        'Open your wallet and check for a pending request. QuantVault stays locked '+
+        'meanwhile so nothing can be sent twice.'+
+        (method==='eth_sendTransaction'?
+          ' If you already approved, do not retry: check your wallet activity, the transaction may still submit.':'')}
+    waitTimer=setTimeout(remind,secs<20?15000:45000)};
+  waitTimer=setTimeout(remind,5000);
   try{return await eth.request(params===undefined?{method}:{method,params})}
   catch(e){const code=e&&e.code;
     const msg=e&&typeof e.message==='string'&&e.message?e.message
       :code===4001?'User rejected the request in the wallet.'
       :code===-32002?'A wallet request is already pending. Open your wallet to finish it.'
       :'Wallet request failed'+(code!==undefined?' (code '+disp(String(code))+')':'')+'.';
-    const err=new Error(msg);err.code=code;throw err}}
+    const err=new Error(msg);err.code=code;throw err}
+  finally{clearTimeout(waitTimer)}}
 async function connectWallet(outId){
-  let chain=await wreq('eth_chainId');
+  let chain=await wreq('eth_chainId',undefined,outId);
   if(!chain196(chain)){
-    try{await wreq('wallet_switchEthereumChain',[{chainId:'0xc4'}])}
+    try{await wreq('wallet_switchEthereumChain',[{chainId:'0xc4'}],outId)}
     catch(e){if(e&&e.code===4902)await wreq('wallet_addEthereumChain',[{chainId:'0xc4',
       chainName:'X Layer Mainnet',nativeCurrency:{name:'OKB',symbol:'OKB',decimals:18},
-      rpcUrls:['https://rpc.xlayer.tech'],blockExplorerUrls:[EXPLORER]}]);
+      rpcUrls:['https://rpc.xlayer.tech'],blockExplorerUrls:[EXPLORER]}],outId);
       else throw new Error('Wallet is not on X Layer mainnet (chain 196). Switch network in your wallet, then connect again.')}
     // A resolved switch/add does not prove the wallet moved: some wallets
     // add the chain without switching. Re-read before claiming connected,
     // or a later send goes out on whatever chain the wallet is really on.
-    chain=await wreq('eth_chainId');
+    chain=await wreq('eth_chainId',undefined,outId);
     if(!chain196(chain))throw new Error('Wallet is still not on X Layer mainnet (chain 196) after switching. Switch network in your wallet, then connect again.')}
-  const accts=await wreq('eth_requestAccounts');
+  const accts=await wreq('eth_requestAccounts',undefined,outId);
   if(!Array.isArray(accts)||!isAddr(accts[0]))throw new Error('Wallet returned no account.');
-  if(!chain196(await wreq('eth_chainId')))
+  if(!chain196(await wreq('eth_chainId',undefined,outId)))
     throw new Error('Wallet left X Layer mainnet (chain 196) while connecting. Switch network in your wallet, then connect again.');
   walletAddr=accts[0];
   return walletAddr}
@@ -226,10 +316,10 @@ async function connectWallet(outId){
 // the in-app confirm dialog is open). Sending then would put value on the
 // wrong chain, or from an account the preview never showed. Re-verify both
 // immediately before every send.
-async function assertWalletCurrent(){
-  if(!chain196(await wreq('eth_chainId')))
+async function assertWalletCurrent(outId){
+  if(!chain196(await wreq('eth_chainId',undefined,outId)))
     throw new Error('Wallet is no longer on X Layer mainnet (chain 196). Nothing was sent. Switch network in your wallet, then try again.');
-  let accts;try{accts=await wreq('eth_accounts')}
+  let accts;try{accts=await wreq('eth_accounts',undefined,outId)}
   catch(e){throw new Error('Could not confirm the wallet account ('+e.message+'). Nothing was sent.')}
   if(!Array.isArray(accts)||!accts.some(a=>typeof a==='string'&&a.toLowerCase()===walletAddr.toLowerCase())){
     const old=walletAddr;walletAddr=null;
@@ -247,26 +337,33 @@ function blockTimeISO(blk,expectNumber,expectHash){
   if(s<BigInt(Date.UTC(2024,0,1)/1000)||s>BigInt(Math.floor(Date.now()/1000)+300))return null;
   return new Date(Number(s)*1000).toISOString()}
 async function sendTx(outId,label,data,value,previewLines,target){target=target||CONTRACT;
+  const degradedAtStart=rpcDegraded;
   if(!walletAddr)await connectWallet(outId);
-  await assertWalletCurrent();
+  await assertWalletCurrent(outId);
   await requireChain196();
   // Simulate first: a reverting call never reaches the wallet.
   try{await ethCall(data,walletAddr,value,target)}
   catch(e){throw new Error(label+' would fail onchain ('+e.message+'). Nothing was sent.')}
   let gas=null;try{const g=await wreq('eth_estimateGas',
-    [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}]);
+    [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}],outId);
     // A malformed estimate must degrade to "unavailable", not kill the send
     // in BigInt() before the preview the user is meant to approve.
     if(typeof g==='string'&&/^0x[0-9a-fA-F]+$/.test(g))gas=g}catch{}
   const preview=previewLines.concat([
     'Contract: '+target,'From: '+walletAddr,'Value: '+fmtOKB(value)+' OKB',
     gas?'Estimated gas: '+BigInt(gas).toString()+' (wallet sets the final fee)':'Gas estimate unavailable; wallet will estimate.',
-    'Simulation passed. Your wallet will ask you to confirm.']).join('\n');
+    'Simulation passed. Your wallet will ask you to confirm.'+
+    (rpcDegraded>degradedAtStart?
+      '\nWarning: one X Layer RPC was unreachable, so the simulation is single-source and was not cross-checked.':'')]).join('\n');
   out(outId,'Transaction preview\n'+preview);
   if(!await askConfirm('Send this transaction?',preview))throw new Error('Cancelled before sending. Nothing was sent.');
-  await assertWalletCurrent(); // chain/account may have flipped under the dialog
+  // Dialog closed and the invoking button is busy-disabled, so focus fell to
+  // BODY; land keyboard users on the output region where Sent/confirmation
+  // appears instead of restarting Tab order during the receipt poll.
+  if($(outId))$(outId).focus();
+  await assertWalletCurrent(outId); // chain/account may have flipped under the dialog
   const hash=await wreq('eth_sendTransaction',
-    [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}]);
+    [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}],outId);
   if(typeof hash!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(hash))
     throw new Error('Wallet returned an invalid transaction hash. Check your wallet activity before retrying: a transaction may still have been submitted.');
   out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+'\nWaiting for confirmation...');
@@ -354,10 +451,55 @@ function passBytes(pass){
     else if(cp<0x10000)out.push(0xE0|(cp>>12),0x80|((cp>>6)&63),0x80|(cp&63));
     else out.push(0xF0|(cp>>18),0x80|((cp>>12)&63),0x80|((cp>>6)&63),0x80|(cp&63))}
   return new Uint8Array(out)}
-async function encKey(pass,salt,rawForm){const raw=await scryptAsync(
-  rawForm?new TextEncoder().encode(pass):passBytes(pass),salt,
-  {N:131072,r:8,p:1,dkLen:32,maxmem:512*1024*1024});
+// scrypt runs in a same-origin worker (scrypt-worker.js, CSP worker-src
+// 'self') so export/restore do not freeze the page for seconds. Any
+// worker failure (file://, old deploy without the file, CSP) falls back
+// to main-thread scryptAsync permanently for the session: same KDF,
+// same parameters, only responsiveness differs. The seed never enters
+// the worker; passphrase bytes + salt go in, the derived key returns.
+let scryptWorker=null,scryptWorkerDead=false,scryptSeq=0;
+const scryptPending=new Map();
+function workerKey(bytes,salt){
+  return new Promise((resolve,reject)=>{
+    if(scryptWorkerDead||typeof Worker==='undefined'||
+       (location.protocol!=='https:'&&location.protocol!=='http:'))
+      return reject(new Error('worker unavailable'));
+    if(!scryptWorker){
+      try{scryptWorker=new Worker('scrypt-worker.js')}
+      catch(e){scryptWorkerDead=true;return reject(e)}
+      scryptWorker.onmessage=e=>{
+        const{id,key,error}=e.data||{};const p=scryptPending.get(id);
+        if(!p)return;scryptPending.delete(id);clearTimeout(p.timer);
+        if(error)p.reject(new Error(error));else p.resolve(new Uint8Array(key))};
+      scryptWorker.onerror=()=>{
+        scryptWorkerDead=true;
+        for(const p of scryptPending.values()){clearTimeout(p.timer);
+          p.reject(new Error('scrypt worker failed'))}
+        scryptPending.clear();
+        try{scryptWorker.terminate()}catch{} scryptWorker=null}}
+    const id=++scryptSeq;
+    const timer=setTimeout(()=>{ // a wedged worker must not hang restore
+      scryptPending.delete(id);scryptWorkerDead=true;
+      try{scryptWorker&&scryptWorker.terminate()}catch{} scryptWorker=null;
+      reject(new Error('scrypt worker timed out'))},90000);
+    scryptPending.set(id,{resolve,reject,timer});
+    const passCopy=bytes.slice(),saltCopy=salt.slice();
+    scryptWorker.postMessage({id,pass:passCopy.buffer,salt:saltCopy.buffer},
+      [passCopy.buffer,saltCopy.buffer])})}
+async function encKey(pass,salt,rawForm){
+  const bytes=rawForm?new TextEncoder().encode(pass):passBytes(pass);
+  let raw;
+  try{raw=await workerKey(bytes,salt)}
+  catch{raw=await scryptAsync(bytes,salt,
+    {N:131072,r:8,p:1,dkLen:32,maxmem:512*1024*1024,asyncTick:5})}
   return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])}
+// Timing equalisation: a malformed backup used to reject in milliseconds
+// while a wrong passphrase took a full scrypt, so response time alone
+// told an attacker whether a blob was well-formed. Every blob-shape
+// rejection now burns one dummy scrypt first. (The message still names
+// the problem for the owner; timing no longer leaks it to a bystander.)
+async function dummyScrypt(pass){
+  try{await encKey(pass||'quantvault timing dummy',new Uint8Array(16))}catch{}}
 function graphemes(t){
   try{return[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(t)].map(x=>x.segment)}
   catch{return[...t]}}
@@ -394,18 +536,26 @@ $('copyEnc').onclick=async()=>{if(busyOp)return status('idOut','Wait for the cur
   else status('idOut','Copy failed. Select the encrypted backup shown and save it manually.',true)};
 $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBackup'],async()=>{try{
   const pass=$('encPass').value;let blob;
-  if($('encBackup').value.length>10000){$('encPass').value='';
-    return out('idOut','Encrypted backup too long. Paste only the backup JSON.','bad','encBackup')}
-  try{blob=JSON.parse($('encBackup').value.trim())}catch{$('encPass').value='';
-    return out('idOut','Paste the encrypted backup JSON first.','bad','encBackup')}
+  // Blob-shape rejections burn one dummy scrypt (see dummyScrypt) so their
+  // timing matches a wrong-passphrase rejection. Passphrase-shape errors
+  // (empty/too long) stay fast: they reveal nothing about the blob.
+  const rejectBlob=async(msg,field)=>{
+    // Oversize pastes reject fast: their length is known to whoever sent
+    // them, so timing leaks nothing, and a size cap must stay a size cap.
+    if(pass&&pass.length<=1024&&$('encBackup').value.length<=10000)await dummyScrypt(pass);
+    $('encPass').value='';return out('idOut',msg,'bad',field)};
+  if($('encBackup').value.length>10000)
+    return rejectBlob('Encrypted backup too long. Paste only the backup JSON.','encBackup');
+  try{blob=JSON.parse($('encBackup').value.trim())}catch{
+    return rejectBlob('Paste the encrypted backup JSON first.','encBackup')}
   // Exact shape: KDF parameters are part of the format, not decoration. A blob
   // claiming weaker (or absurd) parameters, or carrying extra fields, is not
   // a QuantVault backup, whatever it decrypts to.
   const keysOk=blob&&typeof blob==='object'&&!Array.isArray(blob)&&
     Object.keys(blob).sort().join(',')==='N,app,ciphertext,iv,kdf,kind,p,r,salt,version';
   if(!keysOk||blob.app!=='QuantVault'||blob.kind!=='encrypted-seed'||blob.version!==1||
-     blob.kdf!=='scrypt'||blob.N!==131072||blob.r!==8||blob.p!==1){$('encPass').value='';
-    return out('idOut','That is not a QuantVault encrypted backup.','bad','encBackup')}
+     blob.kdf!=='scrypt'||blob.N!==131072||blob.r!==8||blob.p!==1)
+    return rejectBlob('That is not a QuantVault encrypted backup.','encBackup');
   if(!pass)return out('idOut','Enter the passphrase for this backup.','bad','encPass');
   if(pass.length>1024){$('encPass').value='';
     return out('idOut','Passphrase too long (max 1024 characters).','bad','encPass')}
@@ -413,12 +563,12 @@ $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBack
     return out('idOut','Encrypted restore needs a secure context (https). Reopen QuantVault over https to use it.','bad')}
   let salt,iv,ct;
   try{if(!isCanonB64(blob.salt)||!isCanonB64(blob.iv)||!isCanonB64(blob.ciphertext))throw 0;
-    salt=unb64(blob.salt);iv=unb64(blob.iv);ct=unb64(blob.ciphertext)}catch{$('encPass').value='';
-    return out('idOut','Restore failed: wrong passphrase or damaged backup.','bad','encBackup')}
+    salt=unb64(blob.salt);iv=unb64(blob.iv);ct=unb64(blob.ciphertext)}catch{
+    return rejectBlob('Restore failed: wrong passphrase or damaged backup.','encBackup')}
   // Canonical lengths only: a crafted 1-byte salt/iv weakens every passphrase
   // ever used with that blob, and a real backup is always 16/12/48 bytes.
-  if(salt.length!==16||iv.length!==12||ct.length!==48){$('encPass').value='';
-    return out('idOut','Restore failed: wrong passphrase or damaged backup (did not contain a 32-byte seed).','bad','encBackup')}
+  if(salt.length!==16||iv.length!==12||ct.length!==48)
+    return rejectBlob('Restore failed: wrong passphrase or damaged backup (did not contain a 32-byte seed).','encBackup');
   // Decrypt first, ask about replacing second: a wrong passphrase must not
   // prompt to destroy the current identity, and cancelling must say so.
   let pt=null;
@@ -528,26 +678,42 @@ $('onchain').onclick=()=>busy('onchain','onchain',['gen','restore','sign','verif
   out('verifyOut','Calling X Layer mainnet precompile...');
   const msg=v.msg; // exact bytes that verified locally (legacy proofs differ from canon)
   const input='0x'+hex(unhex(p.publicKey))+hex(unhex(p.signature))+hex(msg);
-  let j,lastErr;
-  for(const rpc of ['https://rpc.xlayer.tech','https://xlayerrpc.okx.com']){
-    const ctl=typeof AbortController!=='undefined'?new AbortController():null;const t=setTimeout(()=>ctl?.abort(),15000);
+  // Quorum: ask BOTH RPCs. A single well-formed "1" used to verify, so a
+  // lying primary could forge MAINNET VERIFIED. Both valid and agreeing
+  // is trusted; 1-vs-0 disagreement fails closed; one endpoint malformed
+  // or down degrades to single-source and says so in the verdict.
+  const askOne=async url=>{
+    const ctl=typeof AbortController!=='undefined'?new AbortController():null;
+    const t=setTimeout(()=>{if(ctl)ctl.abort()},15000);
     try{
-      const call=async body=>{const r=await fetch(rpc,{method:'POST',headers:{'content-type':'application/json'},signal:ctl?.signal,body:JSON.stringify(body)});
+      const call=async body=>{const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},signal:ctl?ctl.signal:undefined,body:JSON.stringify(body)});
         if(!r.ok)throw new Error('RPC HTTP '+r.status);const jj=await r.json();
         if(!jj||typeof jj!=='object'||Array.isArray(jj)||jj.jsonrpc!=='2.0'||jj.id!==body.id)throw new Error('malformed RPC response');
-        if(jj.error)throw new Error('RPC error: '+(typeof jj.error?.message==='string'?jj.error.message.slice(0,120):'unknown'));return jj};
+        if(jj.error)throw new Error('RPC error: '+(typeof jj.error.message==='string'?jj.error.message.slice(0,120):'unknown'));return jj};
       const cj=await call({jsonrpc:'2.0',id:0,method:'eth_chainId',params:[]});
       if(typeof cj.result!=='string'||cj.result.toLowerCase()!=='0xc4')throw new Error('RPC is not chain 196');
-      j=await call({jsonrpc:'2.0',id:1,method:'eth_call',params:[{to:'0x786c617965720000000000000000000000000100',data:input},'latest']});
-      // Precompile always returns exactly 32 bytes: 0...0 or 0...1. Anything else is a broken/lying RPC: fall back, never verify.
+      rpcChainOk.add(url);
+      const j=await call({jsonrpc:'2.0',id:1,method:'eth_call',params:[{to:'0x786c617965720000000000000000000000000100',data:input},'latest']});
+      // Precompile always returns exactly 32 bytes: 0...0 or 0...1.
+      // Anything else is a broken/lying endpoint: it does not vote.
       if(typeof j.result!=='string'||!/^0x0{63}[01]$/i.test(j.result))throw new Error('malformed RPC result');
-      break;
-    }catch(e){lastErr=e;j=undefined}finally{clearTimeout(t)}
-  }
-  if(!j)throw new Error('could not reach X Layer RPC ('+(lastErr?.message||'network')+'). Check connection and retry.');
+      return j.result.toLowerCase()}finally{clearTimeout(t)}};
+  const res=await settleBoth(RPC_URLS.map(askOne));
+  const votes=res.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  const errs=res.filter(r=>r.status==='rejected');
+  if(!votes.length)throw new Error('could not reach X Layer RPC ('+
+    (errs[0]&&errs[0].reason&&errs[0].reason.message||'network')+'). Check connection and retry.');
+  if(votes.length===2&&votes[0]!==votes[1])
+    throw new Error('X Layer RPCs disagree on the precompile result (one returned 1, the other 0); '+
+      'the proof was not verified. Retry, and check the explorer if it persists.');
+  const singleSource=votes.length===1;
+  if(singleSource)rpcDegraded++;
   if($('proofIn').value!==rawAtStart||proof!==proofAtStart)return out('verifyOut','Proof changed during mainnet check. Run the check again for the current proof.','bad');
-  const ok=j.result.endsWith('1');
-  out('verifyOut',ok?`MAINNET VERIFIED: X Layer chain 196 ML-DSA-65 precompile returned 1.\nSigner: ${fpOf(v.pk)}${v.legacy?' (legacy encoding)':''}\nWork: ${disp(p.manifest.title)}\nSigned: ${p.manifest.time}${timeNote(p.manifest.time)}`:'Mainnet precompile returned 0: proof rejected.',ok?'ok':'bad');
+  const ok=votes[0].endsWith('1');
+  const quorumNote=singleSource?
+    '\nWarning: only one X Layer RPC answered, so this verdict is single-source and was not cross-checked.':
+    '\nBoth X Layer RPCs agreed.';
+  out('verifyOut',ok?`MAINNET VERIFIED: X Layer chain 196 ML-DSA-65 precompile returned 1.${quorumNote}\nSigner: ${fpOf(v.pk)}${v.legacy?' (legacy encoding)':''}\nWork: ${disp(p.manifest.title)}\nSigned: ${p.manifest.time}${timeNote(p.manifest.time)}`:'Mainnet precompile returned 0: proof rejected.'+quorumNote,ok?'ok':'bad');
 }catch(e){out('verifyOut','Mainnet check failed: '+e.message,'bad')}});
 $('connectWallet').onclick=()=>busy('wallet','connectWallet',['connectWallet','anchorBtn','buyLicense','coinBtn'],async()=>{
   try{const a=await connectWallet('mintOut');
@@ -640,7 +806,7 @@ function validAnchorLog(l,wk,id,ctx,topic0){
     typeof l.transactionHash==='string'&&/^0x[0-9a-fA-F]{64}$/.test(l.transactionHash)&&
     typeof l.blockHash==='string'&&/^0x[0-9a-fA-F]{64}$/.test(l.blockHash)&&
     (l.logIndex===undefined||(typeof l.logIndex==='string'&&/^0x[0-9a-fA-F]+$/.test(l.logIndex)))}
-async function anchorEvent(wk,id,ctx){
+async function anchorEvent(wk,id,ctx,onProgress){
   const topic0='0x'+hex(keccak_256(new TextEncoder().encode('Anchored(bytes32,address,bytes32)')));
   let head;
   try{const bn=await rpc('eth_blockNumber',[]);
@@ -648,25 +814,36 @@ async function anchorEvent(wk,id,ctx){
     head=Number(BigInt(bn))}catch(e){return{state:'error',error:e.message}}
   const from=DEPLOY_BLOCK[wk.version];
   if(head<from)return{state:'error',error:'RPC head is before the contract deployment block'};
-  // Interleaved chunk starts: deployment-forward and head-backward.
+  // Interleaved chunk starts: deployment-forward and head-backward, so
+  // old and new anchors are found in the first waves. The scan is NOT
+  // capped: the old 2000-chunk cap silently skipped the middle range
+  // once head-deployment passed 200,000 blocks, and a middle anchor's
+  // timestamp fell back to the explorer. Both RPCs cap eth_getLogs at a
+  // 100-block range (verified live), so a full scan is the only complete
+  // answer; progress is reported per wave instead of hiding the cost.
+  // Early exit on the first valid log is sound: anchor() reverts Exists
+  // on a second anchor of the same work, so one Anchored event per work
+  // per contract exists on an honest chain, and quorum comparison of
+  // every chunk catches an endpoint inventing or omitting logs.
   const starts=[];const seen=new Set();
   for(let i=0;;i++){
     const f=from+i*100,b=head-99-i*100;let added=false;
     if(f<=head&&!seen.has(f)){seen.add(f);starts.push(f);added=true}
     if(b>=from-99&&!seen.has(Math.max(b,from))){const s0=Math.max(b,from);
       if(!seen.has(s0)){seen.add(s0);starts.push(s0);added=true}}
-    if(!added||starts.length>=2000)break}
-  const capped=(head-from+1)>starts.length*100&&starts.length>=2000;
-  let sawMalformed=false,sawError=null,sawAny=false;
-  for(let i=0;i<starts.length;i+=20){
-    const batch=starts.slice(i,i+20);
+    if(!added)break}
+  const degradedAtStart=rpcDegraded;
+  let sawMalformed=false,sawError=null,sawAny=false,sawDisagree=false;
+  for(let i=0;i<starts.length;i+=10){
+    const batch=starts.slice(i,i+10);
+    if(onProgress)onProgress(Math.min(i+batch.length,starts.length),starts.length);
     const results=await Promise.all(batch.map(async s0=>{
       try{return{logs:await rpc('eth_getLogs',[{address:wk.target,topics:[topic0,id],
         fromBlock:'0x'+s0.toString(16),toBlock:'0x'+Math.min(s0+99,head).toString(16)}])}}
-      catch(e){return{error:e.message}}}));
+      catch(e){return{error:e.message,disagreement:!!e.disagreement}}}));
     let best=null,validCount=0; // track earliest only: a huge log set must not be sorted whole
     for(const r of results){
-      if(r.error){sawError=r.error;continue}
+      if(r.error){sawError=r.error;if(r.disagreement)sawDisagree=true;continue}
       if(!Array.isArray(r.logs)){sawMalformed=true;continue}
       if(r.logs.length)sawAny=true;
       for(const l of r.logs){
@@ -685,9 +862,14 @@ async function anchorEvent(wk,id,ctx){
       return{state:'found',log,blockNum:Number(BigInt(log.blockNumber)),iso,future:!!future,
         anomalous:validCount>1}}
   }
+  if(sawDisagree)return{state:'disagree',error:sawError};
   if(sawAny||sawMalformed)return{state:'malformed'};
   if(sawError)return{state:'error',error:sawError};
-  return{state:capped?'notfound-in-range':'empty'}}
+  // Single-source emptiness proves nothing: the unreachable endpoint
+  // might hold the log the reachable one omitted.
+  if(rpcDegraded>degradedAtStart)
+    return{state:'error',error:'one X Layer RPC was unreachable during the event scan, so absence of the event was not cross-checked'};
+  return{state:'empty'}}
 function eventLine(wk,ev){
   const link='\nContract: '+EXPLORER+'/address/'+wk.target;
   if(ev.state==='found'){
@@ -697,13 +879,14 @@ function eventLine(wk,ev){
     return{text:'Anchor block time ('+wk.version+') unavailable: the RPC block data was invalid or implausible.'+tx}}
   if(ev.state==='empty')return{text:'No Anchored event returned by the RPC for the '+wk.version+
     ' contract; timestamp unavailable.'+link};
-  if(ev.state==='notfound-in-range')return{text:'Anchored event not found in the searched block range for the '+
-    wk.version+' contract; timestamp unavailable. Check the contract on the explorer.'+link};
+  if(ev.state==='disagree')return{text:'The X Layer RPCs disagree about the Anchored event for the '+
+    wk.version+' contract, so its timestamp is not trusted. Check the contract on the explorer.'+link};
   if(ev.state==='malformed')return{text:'Event lookup returned malformed data for the '+wk.version+
     ' contract; timestamp unavailable.'+link};
   return{text:'Event lookup failed for the '+wk.version+' contract ('+(ev.error||'network')+
     '); timestamp unavailable.'+link}}
 $('buyLicense').onclick=()=>busy('license','buyLicense',STATE,async()=>{try{
+  const degradedAtStart=rpcDegraded;
   const id=$('workId').value.trim().toLowerCase();
   if(!/^0x[0-9a-f]{64}$/.test(id))return out('mintOut','Paste a work ID (0x plus 64 hex chars) first.','bad','workId');
   await requireChain196();
@@ -718,7 +901,8 @@ $('buyLicense').onclick=()=>busy('license','buyLicense',STATE,async()=>{try{
   if(found.length===2){
     // Both contracts hold this work: pay the earliest anchor, never silently
     // the later one, and refuse to choose if earliest cannot be verified.
-    const evs=await Promise.all(found.map(w=>anchorEvent(w,id)));
+    const evs=await Promise.all(found.map(w=>anchorEvent(w,id,null,
+      (done,total)=>status('mintOut','Searching anchor events ('+w.version+'): '+done+' of '+total+' block ranges checked...'))));
     if(evs.some(e=>e.state!=='found'))
       return out('mintOut','License failed: both contracts hold an anchor for this work (conflict): v2 by '+
         found[0].creator+', v1 by '+found[1].creator+'. The earliest anchor could not be '+
@@ -730,6 +914,7 @@ $('buyLicense').onclick=()=>busy('license','buyLicense',STATE,async()=>{try{
     notes.push('Warning: both contracts hold an anchor for this work (conflict). '+
       'Paying the earliest anchor ('+wk.version+', block '+evs[earliest].blockNum+'); '+
       'the later anchor may be a copy.')}
+  if(rpcNoteSince(degradedAtStart))notes.push(rpcNoteSince(degradedAtStart).trim());
   const data=callData('license(bytes32)',[id.slice(2)],[]);
   const r=await sendTx('mintOut','License',data,wk.price,
     ['Action: buy license for work '+id+' ('+wk.version+' contract)','Creator: '+wk.creator,
@@ -745,7 +930,7 @@ $('checkAnchor').onclick=()=>busy('anchorcheck','checkAnchor',['checkAnchor','ve
   if(!navigator.onLine)return out('verifyOut','You are offline. Reconnect to check the onchain anchor.','bad');
   const p=currentProof();if(!p)return out('verifyOut','Sign something or paste a proof JSON first.','bad');
   const v=verifiedMsg(p);if(!v)return out('verifyOut','FAILED: proof does not match locally.','bad');
-  const id=workIdOf(v.msg,v.pk);await requireChain196();
+  const id=workIdOf(v.msg,v.pk);const degradedAtStart=rpcDegraded;await requireChain196();
   const ctx={fp:hex(keccak_256(v.pk)),mh:hex(keccak_256(v.msg))};
   const{found,problems}=await findWork(id,ctx);
   const stale=()=>$('proofIn').value!==rawAtStart||proof!==proofAtStart;
@@ -754,7 +939,8 @@ $('checkAnchor').onclick=()=>busy('anchorcheck','checkAnchor',['checkAnchor','ve
     if(problems.length)return out('verifyOut','Anchor check failed: could not verify the anchor ('+
       problems.join('; ')+'). This is not proof the work is unanchored.','bad');
     return out('verifyOut','NOT ANCHORED: this proof verifies, but no anchor for work '+id+' exists on the v2 or v1 contract. Its signed time is self-asserted only.','bad')}
-  const evs=await Promise.all(found.map(w=>anchorEvent(w,id,ctx)));
+  const evs=await Promise.all(found.map(w=>anchorEvent(w,id,ctx,
+    (done,total)=>status('verifyOut','Searching anchor events ('+w.version+'): '+done+' of '+total+' block ranges checked...'))));
   if(stale())return out('verifyOut','Proof changed during anchor check. Run the check again for the current proof.','bad');
   const lines=['ANCHORED on X Layer mainnet','Work: '+disp(p.manifest.title),'Work ID: '+id];
   found.forEach((wk,i)=>{lines.push('Anchored by: '+wk.creator+' ('+wk.version+' contract)');
@@ -770,6 +956,7 @@ $('checkAnchor').onclick=()=>busy('anchorcheck','checkAnchor',['checkAnchor','ve
     lines.push('Trusted timestamp (anchor block time): '+evs[0].iso)}
   if(problems.length)lines.push('Warning: '+problems.join('; ')+
     '. An anchor on the other contract could not be ruled out.');
+  if(rpcNoteSince(degradedAtStart))lines.push(rpcNoteSince(degradedAtStart).trim());
   lines.push('Signed time in proof: '+p.manifest.time+' (self-asserted)');
   out('verifyOut',lines.join('\n'),'ok');
 }catch(e){out('verifyOut','Anchor check failed: '+e.message,'bad')}});
@@ -778,8 +965,8 @@ $('passport').onclick=()=>busyOp?out('passOut','Wait for the current operation t
     '\nOnchain score comes from anchoring and paid licenses. Use Read onchain score with a connected wallet.','ok');
 $('readPassport').onclick=()=>busy('passport','readPassport',['readPassport','connectWallet'],async()=>{try{
   if(!walletAddr)await connectWallet('passOut');
-  else await assertWalletCurrent(); // never label a stale account's score as current
-  await requireChain196();
+  else await assertWalletCurrent('passOut'); // never label a stale account's score as current
+  const degradedAtStart=rpcDegraded;await requireChain196();
   const acct=walletAddr;
   const scoreWord=async target=>{const r=await ethCall(
       callData('passportScore(address)',[addrWord(acct)],[]),undefined,undefined,target);
@@ -795,6 +982,7 @@ $('readPassport').onclick=()=>busy('passport','readPassport',['readPassport','co
     line('Score (v2): ',v2)+'\n'+line('Score (v1, pre-rotation contract): ',v1)+
     (v2.status==='fulfilled'&&v1.status==='fulfilled'?
       '\nTotal: '+(v2.value+v1.value).toString():'')+
+    rpcNoteSince(degradedAtStart)+
     '\nSoulbound: no transfer function exists. Score is a signal, not proof of identity.','ok');
 }catch(e){out('passOut','Passport read failed: '+e.message,'bad')}});
 $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try{
@@ -929,6 +1117,22 @@ for(const[field,btn]of[['coin','coinBtn'],['guardians','coinBtn'],['workId','buy
 $('encPass').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();
   $($('encBackup').value.trim()?'restoreEnc':'exportEnc').focus()}});
 $('title').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('text').focus()}});
+// In-app install: Chromium fires beforeinstallprompt only when the app is
+// installable and not yet installed; capture it (preventDefault stops the
+// browser mini-infobar) and offer our own button instead. The event is
+// single-use: hide the button before awaiting prompt() so a double click
+// cannot prompt twice, and stay hidden after a dismissal until the browser
+// chooses to fire again. iOS Safari never fires this; the apple-touch-icon
+// + capable metas cover Add to Home Screen there.
+let deferredInstall=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;
+  const b=$('installBtn');if(b)b.hidden=false});
+$('installBtn').onclick=async()=>{const b=$('installBtn');
+  if(!deferredInstall){b.hidden=true;return}
+  const promptEvent=deferredInstall;deferredInstall=null;b.hidden=true;
+  try{await promptEvent.prompt();await promptEvent.userChoice}catch{}};
+addEventListener('appinstalled',()=>{deferredInstall=null;
+  const b=$('installBtn');if(b)b.hidden=true});
 // OFF-1/3: offline shell + honest mainnet button label when offline.
 const netLabel=()=>{$('onchain').textContent=navigator.onLine?'Verify on mainnet':'Verify on mainnet (offline)'};
 addEventListener('online',netLabel);addEventListener('offline',netLabel);netLabel();
