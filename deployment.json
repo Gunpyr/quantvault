@@ -1,0 +1,12 @@
+{
+  "chainId": 196,
+  "contract": "0xDD37485655735aC8A87d1f6a9e114F58FF662083",
+  "tx": "0xadebb1440e93460a1cedc268e948112e32ed8a27c312266f6f0e008ea20e2dd3",
+  "deployer": "0xb4744F4335cb3C38b683814f98c15ff616cA06de",
+  "block": 79929572,
+  "gasUsed": "1337914",
+  "date": "2026-12-31T06:30:12.535Z",
+  "anchorTx": "0x1d3241e3c80483e28a384733ffcd08d307bfbe52f915b6d87fa62be0cf76e115",
+  "anchorId": "0x91d5861bdec4d4e34e825fa9aaa3cfc085978143905886219fe2174e67e6164a",
+  "anchorBlock": 79929585
+}

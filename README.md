@@ -47,7 +47,7 @@ quantum-resistant identity.
 5. **License / royalty draft, reputation passport preview, creator coin and
    2-of-3 guardians draft** — these sections prepare and validate the records
    locally. They are **drafts/previews only** until the contract below is
-   deployed (see "Honest status").
+   deployed contract below (the app itself still sends no transactions).
 
 The app is installable and works offline after first load (service worker
 precaches the app shell only — your seed and proofs are never networked or
@@ -82,7 +82,7 @@ X Layer mainnet (196)
   ML-DSA-65 precompile  0x786C617965720000000000000000000000000100
   RPCs                  rpc.xlayer.tech, xlayerrpc.okx.com (fallback)
         |
-        |  (not deployed yet — see Honest status)
+        |  deployed contract below
         v
 contracts/QuantVault.sol
   verifyPQ()   length-checked staticcall to the ML-DSA-65 precompile
@@ -117,14 +117,21 @@ second RPC instead of being reported as a verdict.
 
 ## Honest status
 
-- **The contract is NOT deployed.** `contracts/QuantVault.sol` compiles
-  clean (solc 0.8.39, optimizer 200 runs: 5,969 bytes creation code,
-  5,941 bytes deployed) and is covered by local-EVM invariant tests, but
-  there is no contract address and no deployment transaction yet.
-  Deployment needs the owner's explicit approval and a small amount of OKB
-  for gas. Until then, license/passport/coin/guardian sections in the app
-  are local drafts, and nothing in this repo claims otherwise.
-- **Mainnet verification today is read-only.** The live app proves the
+- **The contract IS deployed on X Layer mainnet (chain 196)**,
+  2026-12-31, owner-approved:
+  - Contract: [`0xDD37485655735aC8A87d1f6a9e114F58FF662083`](https://www.oklink.com/xlayer/address/0xDD37485655735aC8A87d1f6a9e114F58FF662083)
+  - Deploy tx: [`0xadebb1440e93460a1cedc268e948112e32ed8a27c312266f6f0e008ea20e2dd3`](https://www.oklink.com/xlayer/tx/0xadebb1440e93460a1cedc268e948112e32ed8a27c312266f6f0e008ea20e2dd3)
+    (block 79929572, 1,337,914 gas, onchain code byte-identical to the
+    solc 0.8.39 / optimizer-200 build of `contracts/QuantVault.sol`)
+  - Genesis anchor tx: [`0x1d3241e3c80483e28a384733ffcd08d307bfbe52f915b6d87fa62be0cf76e115`](https://www.oklink.com/xlayer/tx/0x1d3241e3c80483e28a384733ffcd08d307bfbe52f915b6d87fa62be0cf76e115)
+    (block 79929585; `verifyPQ` returned true for a real ML-DSA-65
+    signature and false for a tampered manifest; anchored work id
+    `0x91d5861bdec4d4e34e825fa9aaa3cfc085978143905886219fe2174e67e6164a`,
+    passport score 25)
+  - License/passport/coin/guardian sections in the web app are still
+    local drafts — the contract functions exist onchain, the app does
+    not yet send transactions to them.
+- **Mainnet verification in the app is read-only.** The live app proves the
   post-quantum path against mainnet via `eth_call`; it does not send
   transactions.
 - **Guardian recovery is registry-only in v1.** Guardians can be recorded,
