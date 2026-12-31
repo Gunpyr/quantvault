@@ -339,3 +339,9 @@ Post-fix PASS 41 FAIL 0. Regression: fuzz-deep errors [], csp-embedding 20/20, s
 Noted (not fixed): real password-manager extensions not available in VM — ignore hints are the documented vendor attributes, verified statically; a manager that ignores all hints can still offer to save. pageshow reset also clears fields on a bfcache restore where identity survives in memory (privacy over convenience).
 Parent: upload index.html, sw.js, app/main.js, app/bundle.js, scripts/autofill-password-manager.mjs, scripts/storage-persistence.mjs, README.md, AUDIT.md, TEST-LEDGER.md.
 Unused levels remaining: mutation testing, selector-collision/storage-layout, screen-reader (NVDA/VoiceOver unavailable in VM).
+
+## 2026-12-31 13:14 WAT — Level: mutation testing (scripts/mutation-testing.mjs)
+New level (ledger-listed unused). 24 shipped pure functions extracted verbatim from app/main.js; 47-assertion characterization oracle (independent vectors, validly-signed schema violations, fixed clock for blockTime boundary); 72 single-token mutants (operator/boundary/constant/selector flips, anchors exactly-once or the run fails).
+Baseline oracle PASS (no app bug). First pass killed 70/72; survivors were oracle gaps: wordsOf stride 64->63 (count-only assertion -> distinct-word content) and blockTimeISO timestamp {1,16}->{1,15} (no 16-digit case -> leading-zero 16-digit timestamp). Post-fix: mutants 72 killed 72 survived 0 invalid 0. Regression: property-fuzz PASS 674 FAIL 0, supply-chain 43/43, csp-embedding 20/20. No app code changed, no rebuild (stamp stays autofill-guard), no deploy/spend/register.
+Parent: upload scripts/mutation-testing.mjs, README.md, AUDIT.md, TEST-LEDGER.md.
+Unused levels remaining: selector-collision/storage-layout, screen-reader (NVDA/VoiceOver unavailable in VM).

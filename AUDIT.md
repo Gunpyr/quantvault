@@ -196,3 +196,26 @@ Verified: scripts/installability.mjs 23/23 (static metas/icon dims/precache, syn
 
 ## Round 31 — 2026-12-31 12:14 WAT autofill / password-manager / form-history
 41 assertions, static markup audit + live Chromium reload/back-nav/manager-style injection. Fixed: 13/15 controls lacked autocomplete="off" (form-history persistence of guardian addresses, proof JSON, sealed text on shared devices); back-navigation form restoration resurrected typed guardians/text on a fresh identity-less page (pageshow now resets all controls to shipped defaults); seed/passphrase fields gained 1Password/LastPass/Bitwarden ignore hints (autocomplete=off alone is ignored by managers); sealed-text field spellcheck/autocorrect off. 41/41 pass, fuzz-deep clean, csp 20/20, supply 43/43, all-buttons 73/73, storage harness updated for in-app dialog 26/26, unslop 0. Residual: real manager extensions untested in VM; hints are documented vendor attributes.
+
+## Round 32 — 2026-12-31 13:14 WAT mutation testing
+New level (ledger-listed unused). scripts/mutation-testing.mjs extracts 24
+shipped pure functions verbatim from app/main.js (hex/unhex, canon, trunc,
+fpOf, disp, parseTime, ABI sel/word/encBytes/encStr/callData/addrWord/
+isAddr, parseOKB/fmtOKB/parseRoyaltyBps, workIdOf, decodeRevert,
+normRpc/rpcAgree, wordsOf, chain196, blockTimeISO, verifiedMsg), runs a
+47-assertion characterization oracle (independent vectors/fixtures;
+schema-violating proofs are validly signed so only the schema check can
+reject them; fixed clock for the blockTime now+300 boundary), then flips
+one operator/boundary/constant/selector per mutant (72 mutants, anchors
+must occur exactly once so drift fails loudly). Baseline oracle PASS -- no
+app bug found. First pass 70/72 killed; 2 survivors were oracle gaps, not
+app bugs: wordsOf stride 64->63 (oracle checked word count, not content --
+now distinct-word content) and blockTimeISO timestamp {1,16}->{1,15} (no
+16-digit case -- now a leading-zero 16-digit timestamp). Post-fix 72/72
+killed, 0 survived, 0 invalid. Regression: property-fuzz 674/674,
+supply-chain 43/43, csp-embedding 20/20. No app code changed, so no
+rebuild; bundle/index/sw stamp unchanged (autofill-guard). Residual:
+mutation coverage is the pure-function layer only -- DOM/async paths
+(busy, settleBoth timing, wallet/RPC flows) are covered by their own
+browser rounds, not mutated here; equivalent mutants beyond the 72
+hand-picked sites are unexplored.

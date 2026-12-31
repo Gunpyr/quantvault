@@ -305,6 +305,11 @@ Highlights:
   and passphrase fields, and browser-restored field values cleared on
   `pageshow` (back-navigation was resurrecting guardian addresses and
   sealed text on a fresh, identity-less page).
+- Round 32: mutation testing, 72/72 mutants killed — a 47-assertion
+  oracle over 24 shipped pure functions (extracted verbatim) kills every
+  single-token operator/boundary/constant flip; the 2 first-pass
+  survivors were oracle gaps (wordsOf content, 16-digit block timestamp),
+  now pinned. Baseline passed: no app bug found, no code changed.
 
 - Round 27: cross-implementation proof interop, 23/23 — the proof format
   was undocumented, so "verify anywhere" only meant "in this app". Now
