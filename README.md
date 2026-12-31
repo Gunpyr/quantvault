@@ -223,7 +223,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 34 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 35 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -395,3 +395,15 @@ version + footer build stamp in step. Then rerun
 ## License
 
 MIT — see [`LICENSE`](LICENSE). Copyright (c) 2026 Festus Sunday Onoruoyiza.
+- Round 35: screen-reader simulation, 21/21 — Chromium accessibility tree
+  plus live-region announcement capture. Errors were announced politely
+  (a static `aria-live="polite"` overrode `role="alert"`), warning lines
+  (future signed time, single-source RPC, anchor conflict) never reached
+  the announcement, sibling fields read the last error as their
+  description, output regions flooded landmark navigation (15 landmarks),
+  and anchor-scan progress announced every wave (41 messages in the test
+  scan). Now alerts are assertive, announcements carry warning lines,
+  only the invalid field is described by its error, outputs are labelled
+  groups (9 landmarks), progress announces once per 10%, file selection
+  announces the title it copies, and the update bar is inserted empty so
+  it is actually announced. Real NVDA/VoiceOver still untested.
