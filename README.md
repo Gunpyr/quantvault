@@ -310,6 +310,14 @@ Highlights:
   single-token operator/boundary/constant flip; the 2 first-pass
   survivors were oracle gaps (wordsOf content, 16-digit block timestamp),
   now pinned. Baseline passed: no app bug found, no code changed.
+- Round 33: selector collision / storage layout, 153/153 — every v1/v2/v3
+  function/error/event selector cross-checked against independent keccak,
+  no collisions or function/error overlap, app `callData` signatures and
+  the 22-entry revert-selector map match the deployed v2 ABI exactly,
+  slots sequential with no packing overlap, and live dispatch probes
+  (unknown/truncated/value-bearing calldata) all revert. Clean: no code
+  changed. Note v3 shifts storage slots vs v2 — safe only as a fresh
+  deploy (no proxy/delegatecall exists in any version).
 
 - Round 27: cross-implementation proof interop, 23/23 — the proof format
   was undocumented, so "verify anywhere" only meant "in this app". Now
