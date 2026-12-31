@@ -223,7 +223,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 35 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 36 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -407,3 +407,10 @@ MIT — see [`LICENSE`](LICENSE). Copyright (c) 2026 Festus Sunday Onoruoyiza.
   groups (9 landmarks), progress announces once per 10%, file selection
   announces the title it copies, and the update bar is inserted empty so
   it is actually announced. Real NVDA/VoiceOver still untested.
+- Round 36: IME composition, 33/33 — the Enter that confirms a CJK
+  input-method candidate also ran every Enter shortcut: focus jumped
+  out of title/coin/guardians/workId/passphrase mid-composition, and
+  composing Enter clicked Restore, the license draft, and the rotation
+  network read. Enter handlers now ignore composing keydowns
+  (isComposing / keyCode 229); plain Enter unchanged. No real IME in
+  the VM — synthetic composition events only.

@@ -370,3 +370,12 @@ Post-fix PASS 21 FAIL 0. Regression: fuzz-deep errors [], csp-embedding 20/20, s
 Noted (not fixed): real NVDA/VoiceOver/JAWS unavailable in VM — AX tree + live-region semantics simulated, not a real SR pass; install-button appearance unannounced; busy-disabled button drops SR cursor during long ops.
 Parent: upload index.html, sw.js, app/main.js, app/bundle.js, scripts/screen-reader-ax.mjs, README.md, AUDIT.md, TEST-LEDGER.md.
 Unused levels remaining: none from prior lists — next runs invent new ones.
+
+## 2026-12-31 20:14 WAT — Level: IME composition / CJK input methods (scripts/ime-composition.mjs)
+Headless Chromium, synthetic IME-confirm Enter keydowns in both browser dialects: Chrome (isComposing=true, keyCode 229) and Safari (isComposing=false, keyCode 229). Pre-fix PASS 9 FAIL 24.
+Exact tests: composing Enter in every focus-advance field (title, coin, guardians, workId, encPass) x2 dialects keeps focus; plain Enter still advances each; composing Enter in every click field (importSeed, price, royalty, rotOld, rotNew, rotOldFp, rotNewFp) x2 dialects does not click Restore/mint/rotRead (sentinel outputs unchanged); plain Enter in importSeed still runs Restore; committed CJK composition title (compositionstart/update/end) signs and verifies; pageerrors [].
+BUG FOUND+FIXED (app/main.js): all four Enter-shortcut handlers checked only e.key==='Enter', so the Enter that confirms an IME candidate (Japanese/Chinese/Korean typing) also ran the shortcut — focus jumped out of title/coin/guardians/workId/encPass mid-composition, and worse, composing Enter in importSeed clicked Restore, in price/royalty clicked the license draft, and in rotation fields fired a network read. Now isEnter() requires !e.isComposing && e.keyCode!==229 at every site.
+Post-fix PASS 33 FAIL 0. Regression: keyboard-journey 41/41, csp-embedding 20/20, supply-chain 43/43, fuzz-deep errors [], unslop detector 0. Rebuilt via scripts/build.mjs ime-composition (bundle 103,014B, index 119,825B), CSP hashes regenerated, sw VERSION + footer stamp in step. No deploy/spend/register.
+Noted (not fixed): synthetic composition events, no real IME in VM; confirm-dialog Tab trap has no text field so no composition can be active inside it.
+Parent: upload index.html, sw.js, app/main.js, app/bundle.js, scripts/ime-composition.mjs, README.md, AUDIT.md, TEST-LEDGER.md.
+Unused levels remaining: none from prior lists — next runs invent new ones.
