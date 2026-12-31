@@ -35,7 +35,7 @@ quantum-resistant identity.
    (`qv1_...`), seed backup export, copy, print, and restore.
 2. **Sign work** — seal text or a file (up to 50 MB; drag-drop and paste a
    file work too). The app hashes the content (SHA-256) and signs a manifest
-   (title, hash, size, time, fingerprint) into a portable proof JSON you can
+   (title, hash, size, time) into a portable proof JSON you can
    copy, share, or print.
 3. **Verify provenance** — paste anyone's proof JSON and verify it locally.
    The result names the signer fingerprint and the exact work sealed.
@@ -146,7 +146,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 17 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 20 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -175,6 +175,11 @@ Highlights:
 - Round 16: print/share — printable seed/proof backup, share-proof.
 - Round 17: offline/PWA — installable shell, insecure-context hashing,
   offline signal, build stamp.
+- Round 18: browser-engine compat — older Safari parse/API gaps, 18/18.
+- Round 19: clock skew — impossible dates, self-asserted time warnings, 18/18.
+- Round 20: license payment path simulation (adversarial creator/buyer
+  contracts: rejecting, reentrant, gas-griefing, return/revert-bomb) 34/34,
+  plus registration field audit; stale pre-deploy app copy fixed.
 
 Every button and feature has also been click-tested valid and invalid
 (38/39 first pass; the one failure was the VM's proxy blocking the live RPC
