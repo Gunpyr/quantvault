@@ -200,3 +200,6 @@ Residual (deployed v1, no funds at risk): creator contract that rejects ETH make
 Regression: csp-embedding 20/20, supply-chain 40/40, fuzz-deep errors [], unslop detector 0.
 Parent: upload index.html, sw.js, README.md, REGISTRATION.md, app/main.js, app/bundle.js, scripts/license-payment-path.mjs, scripts/registration-audit.mjs, AUDIT.md, TEST-LEDGER.md.
 Unused levels remaining: forced-colors/zoom, soak/memory, contract gas/ABI, docs/link integrity.
+
+## 2026-12-31 — Roadmap 2-4 wiring (scripts/roadmap-wiring.mjs)
+Stubbed EIP-1193 wallet + RPC, headless Chromium, no spend. 22 assertions: sign; 19dp price and 3dp royalty rejected; anchor preview work ID; confirm-cancel sends nothing; anchor tx selector/value 0 + trusted block timestamp; license exact 0.01 OKB value; nonexistent work no send; check-anchor event timestamp + not-anchored honest; passport score read 35; guardian names rejected; setCoin+setGuardians sent with registry-only honesty; self-guardian rejected; short passphrase rejected; encrypted blob shape (no seed hex); wrong passphrase rejected; encrypted restore same fingerprint; no-wallet plain error; pageerrors []. PASS 22 FAIL 0. Regression fuzz-deep errors [], csp 20/20, supply 40/40, offline 11/11, unslop 0.

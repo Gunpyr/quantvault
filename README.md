@@ -43,11 +43,19 @@ quantum-resistant identity.
 4. **Verify on mainnet** — the same proof is checked by X Layer mainnet's
    ML-DSA-65 precompile via a read-only `eth_call` (no wallet, no gas, no
    transaction). A valid proof returns `1`; a tampered one returns `0`.
-5. **License / royalty draft, reputation passport preview, creator coin and
-   2-of-3 guardians draft** — these sections prepare and validate the records
-   locally. They are **drafts/previews only** in the web app — the contract
-   functions are deployed onchain (see Honest status), but the app itself
-   still sends no transactions.
+5. **Wallet wiring to the deployed contract** — connect a wallet on chain
+   196, anchor a sealed work (`anchor`, trusted block timestamp), buy a
+   license by work ID (`license`, exact price read from the contract), read
+   your onchain passport score, and register creator coin + three guardian
+   addresses (`setCoin` / `setGuardians`). Every send is simulated with
+   `eth_call`, gas-estimated, shown as a preview and confirmed in the app
+   before the wallet is asked; a reverting call never reaches the wallet.
+6. **Encrypted seed backup** — scrypt (N=2^17) + AES-256-GCM passphrase
+   backup export/restore, alongside the plaintext export. No reset if the
+   passphrase is forgotten.
+7. **Trusted anchor timestamp** — check any proof against the contract: if
+   anchored, the app reports the `Anchored` event's block time, clearly
+   separated from the proof's self-asserted signed time.
 
 The app is installable and works offline after first load (service worker
 precaches the app shell only — your seed and proofs are never networked or
@@ -128,25 +136,26 @@ second RPC instead of being reported as a verdict.
     signature and false for a tampered manifest; anchored work id
     `0x91d5861bdec4d4e34e825fa9aaa3cfc085978143905886219fe2174e67e6164a`,
     passport score 25)
-  - License/passport/coin/guardian sections in the web app are still
-    local drafts — the contract functions exist onchain, the app does
-    not yet send transactions to them.
-- **Mainnet verification in the app is read-only.** The live app proves the
-  post-quantum path against mainnet via `eth_call`; it does not send
-  transactions.
+  - The app now sends real transactions to it (anchor / license / setCoin /
+    setGuardians) through the user's own wallet, each simulated and
+    previewed first. No transaction has been sent from the app yet in
+    testing — wiring is verified against a stubbed wallet/RPC.
 - **Guardian recovery is registry-only in v1.** Guardians can be recorded,
   but no key-rotation execution exists yet — recovery does not work yet.
+  The v2 design is in [`GUARDIAN-ROTATION.md`](GUARDIAN-ROTATION.md);
+  redeploying needs owner approval and would split state across contracts.
 - **Passport score is gameable.** It is a v1 reputation signal, not proof of
   identity; anchoring proves a signature, not authorship, truth, or
   originality, and a copier could anchor a stolen manifest first.
-- **Seed backup is plaintext.** Whoever holds the seed holds the identity.
-  There is no encryption/passkey layer yet; keep the backup somewhere safe.
+- **Seed backup:** plaintext export still exists (whoever holds it holds
+  the identity); encrypted passphrase backup (scrypt + AES-256-GCM) is now
+  offered and preferred. A weak passphrase is the weak point; no passkey yet.
 - **Unaudited dependencies.** `@noble/post-quantum` and the X Layer PQ
   precompile are used as-is; neither has had a formal audit for this project.
 
 ## Audit and testing
 
-QuantVault has been through 20 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 21 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -180,6 +189,9 @@ Highlights:
 - Round 20: license payment path simulation (adversarial creator/buyer
   contracts: rejecting, reentrant, gas-griefing, return/revert-bomb) 34/34,
   plus registration field audit; stale pre-deploy app copy fixed.
+- Round 21: roadmap wiring — stubbed wallet/RPC anchor/license/passport/
+  coin/guardians with simulation + preview + cancel paths, exact decimal
+  price parsing, encrypted backup roundtrip, anchor timestamp lookup, 22/22.
 
 Every button and feature has also been click-tested valid and invalid
 (38/39 first pass; the one failure was the VM's proxy blocking the live RPC
@@ -206,11 +218,14 @@ worker version + footer build stamp, or the cached shell serves a stale build.
 
 1. ~~Deploy `QuantVault.sol` to X Layer mainnet~~ — done 2026-12-31;
    contract, deploy tx and genesis anchor are linked in Honest status above.
-2. Wire the app's license/passport/coin/guardian sections to the deployed
-   contract (wallet connect, real transactions).
-3. Guardian key-rotation execution (2-of-3 recovery that actually rotates).
-4. Encrypted seed backup (passkey/passphrase) and a trusted timestamp via
-   the anchor transaction.
+2. ~~Wire the app's license/passport/coin/guardian sections to the deployed
+   contract (wallet connect, real transactions)~~ — done 2026-12-31;
+   simulated + previewed sends, stubbed-wallet verified (22/22).
+3. Guardian key-rotation execution (2-of-3 recovery that actually rotates)
+   — v2 design in `GUARDIAN-ROTATION.md`; needs a redeploy decision.
+4. ~~Encrypted seed backup (passphrase) and a trusted timestamp via the
+   anchor transaction~~ — done 2026-12-31 (scrypt + AES-256-GCM; anchor
+   event block time). Passkey backup remains future work.
 
 ## License
 
