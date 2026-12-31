@@ -425,6 +425,12 @@ function blockTimeISO(blk,expectNumber,expectHash){
   const s=BigInt(blk.timestamp);
   if(s<BigInt(Date.UTC(2024,0,1)/1000)||s>BigInt(Math.floor(Date.now()/1000)+300))return null;
   return new Date(Number(s)*1000).toISOString()}
+// True from the moment the user confirms a send until it confirms or
+// fails: leaving then loses the hash/status while the wallet may still
+// submit, so beforeunload warns (see the guard below) even when the seed
+// is backed up. The confirm preview itself is not guarded: nothing has
+// been sent yet, reloading there is a safe escape.
+let txInFlight=false;
 async function sendTx(outId,label,data,value,previewLines,target){target=target||CONTRACT;
   const degradedAtStart=rpcDegraded;
   if(!walletAddr)await connectWallet(outId);
@@ -450,6 +456,8 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
   // BODY; land keyboard users on the output region where Sent/confirmation
   // appears instead of restarting Tab order during the receipt poll.
   if($(outId))$(outId).focus();
+  txInFlight=true;
+  try{
   await assertWalletCurrent(outId); // chain/account may have flipped under the dialog
   const hash=await wreq('eth_sendTransaction',
     [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}],outId);
@@ -467,7 +475,8 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
       if(rc.status==='0x0')throw new Error('Transaction reverted onchain: '+EXPLORER+'/tx/'+hash);
       const blk=await rpc('eth_getBlockByNumber',[rc.blockNumber,false]).catch(()=>null);
       return{hash,block:rc.blockNumber,timestamp:blockTimeISO(blk,rc.blockNumber)}}}
-  throw new Error('Sent but not confirmed within 2 minutes. Check '+EXPLORER+'/tx/'+hash)}
+  throw new Error('Sent but not confirmed within 2 minutes. Check '+EXPLORER+'/tx/'+hash)
+  }finally{txInFlight=false}}
 
 const STATE=['gen','exportSeed','copySeed','restore','sign','copyProof','shareProof','verify','tamper','onchain','mint','passport','clearFile','connectWallet','anchorBtn','buyLicense','checkAnchor','exportEnc','copyEnc','restoreEnc','readPassport','withdrawBtn','coinBtn','rotPropose','rotApprove','rotCancel','rotExecute','rotRead'];
 // Status line only, without overwriting the output region (copying the seed/proof
@@ -528,14 +537,22 @@ const confirmOverwrite=async()=>!seed||(seedSaved&&!works)||await askConfirm(
   (!seedSaved?'Its backup seed was never exported, so it cannot be recovered. ':'')+
   (works?`${works} signed work(s) and the current proof will be cleared.`:'The current identity will be replaced.'),
   'Replace identity','Cancel: keep current identity');
-addEventListener('beforeunload',e=>{if(seed&&!seedSaved){e.preventDefault();e.returnValue=''}});
+addEventListener('beforeunload',e=>{if((seed&&!seedSaved)||txInFlight){e.preventDefault();e.returnValue=''}});
 // Browser form restoration resurrects typed field values on back/forward
 // navigation even though identity/proof are memory-only and gone: guardian
 // addresses and sealed text reappeared on a fresh page. Reset every control
-// to its shipped default on pageshow (initial load included; nothing legit
-// is typed before it). autocomplete="off" + password-manager ignore hints
-// in the markup cover form-history suggestions and manager cross-filling.
-addEventListener('pageshow',()=>{const d={title:'My work',price:'0.01',royalty:'10'};
+// to its shipped default on a fresh pageshow (initial load included;
+// nothing legit is typed before it). A bfcache restore (persisted) is the
+// opposite state: the frozen heap returns with identity/proof/seed display
+// intact, so resetting only the fields protects nothing and silently
+// reverted the anchor price/royalty to defaults under a retained proof —
+// keep the fields there, clearing only the secret entry fields.
+// autocomplete="off" + password-manager ignore hints in the markup cover
+// form-history suggestions and manager cross-filling.
+addEventListener('pageshow',e=>{
+  if(e.persisted){for(const id of['importSeed','encPass']){
+    const el=$(id);if(el)el.value=''}return}
+  const d={title:'My work',price:'0.01',royalty:'10'};
   for(const id of['importSeed','encPass','encBackup','title','text','proofIn','price',
     'royalty','workId','coin','guardians','rotOld','rotNew','rotOldFp','rotNewFp']){
     const el=$(id);if(el)el.value=d[id]||''}});
