@@ -223,7 +223,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 36 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 37 recorded audit/test rounds (2026-12-30 to
 2026-12-31), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -414,3 +414,9 @@ MIT — see [`LICENSE`](LICENSE). Copyright (c) 2026 Festus Sunday Onoruoyiza.
   network read. Enter handlers now ignore composing keydowns
   (isComposing / keyCode 229); plain Enter unchanged. No real IME in
   the VM — synthetic composition events only.
+- Round 37: hostile error-message injection, 22/22 — wallet/RPC error
+  text was echoed raw into the verdict output regions: a lying RPC
+  forged MAINNET VERIFIED/Signer lines under a failed check, a hostile
+  wallet forged ANCHORED/Tx lines under "Connect failed:", bidi
+  controls survived, and wallet message/code were uncapped. External
+  error text is now cleaned and capped where it enters (errText).
