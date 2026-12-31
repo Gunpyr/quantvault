@@ -106,7 +106,49 @@ $('confirmDlg').onclick=e=>{ // backdrop click cancels
 const CONTRACT='0x0D1eE60cD7d639604575207dB46A2464c2DdF430'; // v2: guardian rotation live
 const CONTRACT_V1='0xDD37485655735aC8A87d1f6a9e114F58FF662083'; // v1 anchors/licenses stay readable
 const EXPLORER='https://www.oklink.com/xlayer';
-let walletAddr=null;
+let walletAddr=null,walletProvider=null,walletName='',walletPickTouched=false;
+// window.ethereum is one slot that competing extensions overwrite: with
+// several wallets installed, whichever injected last silently receives every
+// request, and swapping the slot after connecting redirected later sends to
+// the new provider. EIP-6963 announcements let the user pick; the chosen
+// provider object is then pinned for the session. Announcement info is
+// attacker-controlled (any extension/script can announce): names are
+// disp()-cleaned, icons are never rendered, duplicate uuids keep the first
+// provider, and the list is capped so a flood cannot bury the real wallet.
+const discoveredWallets=[];
+function renderWalletPick(){
+  const wrap=$('walletPickWrap'),sel=$('walletPick');if(!wrap||!sel)return;
+  wrap.hidden=discoveredWallets.length<2;
+  const cur=sel.value;sel.textContent='';
+  for(const w of discoveredWallets){const o=document.createElement('option');
+    o.value=w.key;o.textContent=w.label;sel.append(o)}
+  if(discoveredWallets.some(w=>w.key===cur))sel.value=cur}
+function addWallet(key,label,provider){
+  if(!provider||typeof provider.request!=='function')return;
+  if(discoveredWallets.length>=10)return;
+  if(discoveredWallets.some(w=>w.key===key||w.provider===provider))return;
+  discoveredWallets.push({key,label,provider});renderWalletPick()}
+addEventListener('eip6963:announceProvider',e=>{
+  const d=e&&e.detail,info=d&&d.info;
+  if(!info||typeof info.uuid!=='string'||!info.uuid||info.uuid.length>128)return;
+  const name=(typeof info.name==='string'&&disp(info.name).trim().slice(0,64))||'Wallet';
+  const rdns=typeof info.rdns==='string'&&/^[a-z0-9][a-z0-9.-]{0,63}$/i.test(info.rdns)?info.rdns:'';
+  addWallet('eip6963:'+info.uuid,name+(rdns?' ('+rdns+')':''),d.provider)});
+function discoverWallets(){
+  try{dispatchEvent(new Event('eip6963:requestProvider'))}catch{}
+  const eth=window.ethereum;
+  if(eth&&Array.isArray(eth.providers)&&eth.providers.length>1)
+    eth.providers.forEach((p,i)=>addWallet('legacy:'+i,
+      p&&p.isOKExWallet||p&&p.isOkxWallet?'OKX Wallet':
+      p&&p.isMetaMask?'MetaMask':p&&p.isCoinbaseWallet?'Coinbase Wallet':
+      p&&p.isRabby?'Rabby Wallet':p&&p.isTrust?'Trust Wallet':'Wallet '+(i+1),p));
+  else if(eth)addWallet('window.ethereum','Browser wallet',eth)}
+discoverWallets();
+if($('walletPick'))$('walletPick').addEventListener('change',()=>{
+  walletPickTouched=true;
+  if(busyOp)return;
+  if(walletAddr||walletProvider){walletAddr=null;walletProvider=null;walletName='';
+    out('mintOut','Wallet disconnected. Connect again to use the newly picked wallet.')}});
 const sel=sig=>hex(keccak_256(new TextEncoder().encode(sig))).slice(0,8);
 const word=v=>{let h=typeof v==='bigint'?v.toString(16):String(v).replace(/^0x/i,'');
   if(!/^[0-9a-fA-F]*$/.test(h)||h.length>64)throw new Error('value too large for a 32-byte word');
@@ -266,7 +308,7 @@ const chain196=c=>c===196||(typeof c==='string'&&c.toLowerCase()==='0xc4');
 // Wallets throw plain {code} objects as often as Errors; e.message alone
 // printed "undefined" to the user. Normalise every wallet failure here.
 async function wreq(method,params,outId){
-  const eth=window.ethereum;
+  const eth=walletProvider||window.ethereum;
   if(!eth||typeof eth.request!=='function')throw new Error('No wallet found in this browser. Install a wallet extension or open QuantVault in a wallet browser, then connect.');
   // A hanging wallet prompt holds the busy lock by design: releasing it
   // would invite a double-send. What must not happen is silence. After 5s
@@ -294,6 +336,19 @@ async function wreq(method,params,outId){
     const err=new Error(msg);err.code=code;throw err}
   finally{clearTimeout(waitTimer)}}
 async function connectWallet(outId){
+  if(!walletProvider){
+    // Re-discover at click time: wallets inject late, and one that only
+    // announces when asked must not be missed. With several wallets and no
+    // explicit pick yet, connecting to the first listed would be a silent
+    // choice (the hijack default): show the picker and stop.
+    discoverWallets();
+    if(discoveredWallets.length>1&&!walletPickTouched)
+      throw new Error('More than one wallet was found in this browser. Pick the wallet to connect above, then connect again.');
+    const sel=$('walletPick');
+    const chosen=discoveredWallets.find(w=>sel&&w.key===sel.value)||discoveredWallets[0];
+    if(chosen){walletProvider=chosen.provider;walletName=chosen.label}
+    else if(window.ethereum&&typeof window.ethereum.request==='function'){
+      walletProvider=window.ethereum;walletName='Browser wallet'}}
   let chain=await wreq('eth_chainId',undefined,outId);
   if(!chain196(chain)){
     try{await wreq('wallet_switchEthereumChain',[{chainId:'0xc4'}],outId)}
@@ -727,7 +782,7 @@ $('onchain').onclick=()=>busy('onchain','onchain',['gen','restore','sign','verif
 }catch(e){out('verifyOut','Mainnet check failed: '+e.message,'bad')}});
 $('connectWallet').onclick=()=>busy('wallet','connectWallet',['connectWallet','anchorBtn','buyLicense','coinBtn'],async()=>{
   try{const a=await connectWallet('mintOut');
-    out('mintOut','Wallet connected on X Layer mainnet (chain 196)\nAccount: '+a+'\nContract: '+CONTRACT,'ok')}
+    out('mintOut','Wallet connected on X Layer mainnet (chain 196)'+(walletName?'\nWallet: '+walletName:'')+'\nAccount: '+a+'\nContract: '+CONTRACT,'ok')}
   catch(e){out('mintOut','Connect failed: '+e.message,'bad')}});
 $('mint').onclick=()=>{ // local preview of the anchor terms (no wallet, no send)
   if(busyOp)return out('mintOut','Wait for the current operation to finish, then preview.','bad');
