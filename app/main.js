@@ -1671,6 +1671,19 @@ for(const[field,btn]of[['coin','coinBtn'],['guardians','coinBtn'],['workId','buy
 $('encPass').addEventListener('keydown',e=>{if(isEnter(e)){e.preventDefault();
   $($('encBackup').value.trim()?'restoreEnc':'exportEnc').focus()}});
 $('title').addEventListener('keydown',e=>{if(isEnter(e)){e.preventDefault();$('text').focus()}});
+// Select-all inside an output region must stay inside it: the regions are
+// focusable divs, so the browser's Ctrl/Cmd+A selects the whole document
+// — a user hand-copying their proof would also copy a backup seed shown
+// in the identity output and paste it wherever the proof was going.
+// Scope the selection to the region (fields keep native select-all).
+document.addEventListener('keydown',e=>{
+  if(!(e.ctrlKey||e.metaKey)||e.altKey||e.isComposing||e.key.toLowerCase()!=='a')return;
+  const el=e.target&&e.target.closest?e.target.closest('.out,#confirmBody'):null;
+  if(!el)return;
+  e.preventDefault();
+  const sel=getSelection();if(!sel)return;
+  const range=document.createRange();range.selectNodeContents(el);
+  sel.removeAllRanges();sel.addRange(range)});
 // In-app install: Chromium fires beforeinstallprompt only when the app is
 // installable and not yet installed; capture it (preventDefault stops the
 // browser mini-infobar) and offer our own button instead. The event is
