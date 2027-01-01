@@ -51,7 +51,10 @@ const disp=s=>String(s).replace(/[\u0000-\u001F\u007F-\u009F]+/g,' ')
 // ANCHORED / MAINNET VERIFIED verdicts: raw newlines forge a verdict line
 // under a failure, bidi controls reorder it, and an uncapped message floods
 // the output and the live announcement. Clean + cap it where it enters.
-const errText=(s,n)=>disp(String(s)).replace(/\s+/g,' ').trim().slice(0,n||200);
+// Slice BEFORE cleaning: a hostile wallet/RPC error message can be
+// megabytes, and disp/replace over all of it freezes the page to produce
+// a 200-char string. 4x headroom covers stripped control/bidi chars.
+const errText=(s,n)=>disp((typeof s==='string'?s:String(s)).slice(0,Math.max(2000,(n||200)*4))).replace(/\s+/g,' ').trim().slice(0,n||200);
 // Manifest time is whatever the signer's device clock said: self-asserted,
 // never a trusted timestamp (only an onchain anchor would fix it in time).
 // Date.parse rolls impossible dates over (2026-02-30 -> Mar 2, T24:00 -> next
@@ -237,7 +240,7 @@ function addWallet(key,label,provider){
 addEventListener('eip6963:announceProvider',e=>{
   const d=e&&e.detail,info=d&&d.info;
   if(!info||typeof info.uuid!=='string'||!info.uuid||info.uuid.length>128)return;
-  const name=(typeof info.name==='string'&&disp(info.name).trim().slice(0,64))||'Wallet';
+  const name=(typeof info.name==='string'&&disp(info.name.slice(0,256)).trim().slice(0,64))||'Wallet';
   const rdns=typeof info.rdns==='string'&&/^[a-z0-9][a-z0-9.-]{0,63}$/i.test(info.rdns)?info.rdns:'';
   addWallet('eip6963:'+info.uuid,name+(rdns?' ('+rdns+')':''),d.provider)});
 function discoverWallets(){
@@ -320,6 +323,27 @@ function decodeRevert(data){ // error.data: v2 custom error, v1 Error(string), o
   if(sel4==='0x4e487b71')return ' (contract panic)';
   return ' (revert '+sel4+')'}
 const RPC_URLS=['https://rpc.xlayer.tech','https://xlayerrpc.okx.com'];
+// Every legitimate RPC answer here is small (a word, a tuple, a receipt, a
+// filtered 100-block log chunk): cap the body while streaming instead of
+// buffering/parsing whatever a lying/broken endpoint sends. An uncapped
+// r.json() let one endpoint stream gigabytes into the tab holding the
+// memory-only identity and OOM it. 1MB is >10x the largest legit answer.
+async function rpcJson(r){
+  if(r.body&&typeof r.body.getReader==='function'){
+    const reader=r.body.getReader(),chunks=[];let total=0;
+    for(;;){const{done,value}=await reader.read();if(done)break;
+      total+=value.length;
+      if(total>1000000){try{await reader.cancel()}catch{}
+        throw new Error('RPC response too large')}
+      chunks.push(value)}
+    const buf=new Uint8Array(total);let off=0;
+    for(const c of chunks){buf.set(c,off);off+=c.length}
+    try{return JSON.parse(new TextDecoder().decode(buf))}
+    catch{throw new Error('malformed RPC response')}}
+  if(typeof r.text==='function'){const t=await r.text();
+    if(t.length>1000000)throw new Error('RPC response too large');
+    try{return JSON.parse(t)}catch{throw new Error('malformed RPC response')}}
+  return r.json()} // stubbed/ancient fetch without a readable body
 const rpcChainOk=new Set(); // endpoints proven to be chain 196 this session
 async function rpcRaw(url,method,params){
   // A hanging RPC must not hold the busy lock (and the unexported identity)
@@ -329,7 +353,7 @@ async function rpcRaw(url,method,params){
   try{const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
       signal:ctl?ctl.signal:undefined,
       body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
-    if(!r.ok)throw new Error('RPC HTTP '+r.status);const j=await r.json();
+    if(!r.ok)throw new Error('RPC HTTP '+r.status);const j=await rpcJson(r);
     if(!j||typeof j!=='object'||Array.isArray(j)||j.jsonrpc!=='2.0'||j.id!==1)throw new Error('malformed RPC response');
     if(j.error){const m=(typeof j.error.message==='string'&&errText(j.error.message,120))||'unknown';
       const e=new Error('RPC error: '+m+decodeRevert(j.error.data));
@@ -349,17 +373,27 @@ async function rpcRaw(url,method,params){
 let rpcDegraded=0;
 const rpcNoteSince=n=>rpcDegraded>n?
   '\nWarning: one X Layer RPC was unreachable, so part of this answer is single-source and was not cross-checked against the second RPC.':'';
-const normRpc=v=>{
-  if(typeof v==='string')return /^0x[0-9a-fA-F]*$/.test(v)?v.toLowerCase():v;
+// Budgeted: a lying endpoint returning a 60k-deep nested array (or a
+// 100k-entry log set) used to stack-overflow the recursive comparison and
+// leak "Maximum call stack size exceeded" into the verdict. Over-budget
+// answers are simply not comparable, so they never agree (fail closed).
+const normRpc=(v,depth,budget)=>{
+  if(depth>32||--budget.n<0)throw new Error('RPC result too complex');
+  if(typeof v==='string'){
+    if(v.length>200000)throw new Error('RPC result too complex');
+    return /^0x[0-9a-fA-F]*$/.test(v)?v.toLowerCase():v}
   // Order-preserving: eth_getLogs returns canonical chain order from both
   // endpoints, and sorting a huge (lying/broken) log set would freeze the
   // page exactly when the answer is least trustworthy.
-  if(Array.isArray(v))return v.map(normRpc);
-  if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,normRpc(v[k])]));
+  if(Array.isArray(v))return v.map(x=>normRpc(x,depth+1,budget));
+  if(v&&typeof v==='object')return Object.fromEntries(Object.keys(v).sort().map(k=>[k,normRpc(v[k],depth+1,budget)]));
   return v};
+const normEq=(a,b)=>{try{
+  return JSON.stringify(normRpc(a,0,{n:20000}))===
+    JSON.stringify(normRpc(b,0,{n:20000}))}catch{return false}};
 function rpcAgree(method,a,b){ // returns {ok,value} ; value is the merged answer
   if(method==='eth_blockNumber'){
-    const hexOk=x=>typeof x==='string'&&/^0x[0-9a-fA-F]+$/.test(x);
+    const hexOk=x=>typeof x==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(x);
     if(!hexOk(a)||!hexOk(b))return{ok:false};
     const x=BigInt(a),y=BigInt(b),d=x>y?x-y:y-x;
     // Parallel heads differ by a block or two; a large gap is a stale or
@@ -387,17 +421,15 @@ function rpcAgree(method,a,b){ // returns {ok,value} ; value is the merged answe
     // only identity fields must agree.
     if(a===null||b===null)return{ok:true,value:a===null?b:a};
     const pick=o=>({hash:o&&o.hash,nonce:o&&o.nonce,from:o&&o.from});
-    return JSON.stringify(normRpc(pick(a)))===JSON.stringify(normRpc(pick(b)))?
-      {ok:true,value:a}:{ok:false}}
+    return normEq(pick(a),pick(b))?{ok:true,value:a}:{ok:false}}
   if(method==='eth_getTransactionReceipt'||method==='eth_getBlockByNumber'){
     if(a===null||b===null)return(a===null&&b===null)?{ok:true,value:null}
       :{ok:true,value:a===null?b:a,degraded:true}; // one endpoint behind the other
     const pick=o=>method==='eth_getTransactionReceipt'?
       {status:o&&o.status,blockNumber:o&&o.blockNumber,transactionHash:o&&o.transactionHash,blockHash:o&&o.blockHash}
       :{number:o&&o.number,hash:o&&o.hash,timestamp:o&&o.timestamp};
-    return JSON.stringify(normRpc(pick(a)))===JSON.stringify(normRpc(pick(b)))?
-      {ok:true,value:a}:{ok:false}}
-  return JSON.stringify(normRpc(a))===JSON.stringify(normRpc(b))?{ok:true,value:a}:{ok:false}}
+    return normEq(pick(a),pick(b))?{ok:true,value:a}:{ok:false}}
+  return normEq(a,b)?{ok:true,value:a}:{ok:false}}
 // Settle both endpoint promises; if one succeeds and the other is still
 // pending after a grace period, treat the pending one as unreachable
 // (degraded) instead of holding the busy lock for its full 15s abort.
@@ -718,7 +750,7 @@ async function sendTxInner(outId,label,data,value,previewLines,target){target=ta
     // Only a well-formed receipt for THIS hash counts: a malformed,
     // foreign, or hashless receipt must never read as success.
     if(rc&&typeof rc==='object'&&!Array.isArray(rc)&&(rc.status==='0x0'||rc.status==='0x1')&&
-       typeof rc.blockNumber==='string'&&/^0x[0-9a-fA-F]+$/.test(rc.blockNumber)&&
+       typeof rc.blockNumber==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(rc.blockNumber)&&
        typeof rc.transactionHash==='string'&&rc.transactionHash.toLowerCase()===hash.toLowerCase()){
       const key=rc.status+'|'+rc.blockNumber.toLowerCase()+'|'+
         (typeof rc.blockHash==='string'?rc.blockHash.toLowerCase():'');
@@ -751,12 +783,12 @@ async function sendTxInner(outId,label,data,value,previewLines,target){target=ta
       const[tx,countRaw]=await Promise.all([
         rpc('eth_getTransactionByHash',[hash]).catch(()=>undefined),
         rpc('eth_getTransactionCount',[walletAddr,'latest']).catch(()=>undefined)]);
-      const count=typeof countRaw==='string'&&/^0x[0-9a-fA-F]+$/.test(countRaw)?
+      const count=typeof countRaw==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(countRaw)?
         BigInt(countRaw):null;
       const validTx=tx&&typeof tx==='object'&&!Array.isArray(tx)&&
         typeof tx.hash==='string'&&tx.hash.toLowerCase()===hash.toLowerCase()&&
         typeof tx.from==='string'&&tx.from.toLowerCase()===walletAddr.toLowerCase()&&
-        typeof tx.nonce==='string'&&/^0x[0-9a-fA-F]+$/.test(tx.nonce);
+        typeof tx.nonce==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(tx.nonce);
       let next=note;
       if(validTx){txSeen=true;txNonce=BigInt(tx.nonce);unknownStreak=0;
         next=count!==null&&count<txNonce&&tx.blockNumber===null?
@@ -1002,11 +1034,13 @@ function graphemes(t){
   try{return[...new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(t)].map(x=>x.segment)}
   catch{return[...t]}}
 function weakPass(pass){ // length in graphemes, not UTF-16 units (6 emoji is not 12 characters)
+  // Cap before segmenting: grapheme-splitting a megabyte paste froze the
+  // page for seconds only to reject it as too long.
+  if(pass.length>1024)return 'Passphrase too long (max 1024 characters).';
   const g=graphemes(pass);
   // Non-ASCII graphemes (emoji, CJK) carry more entropy than one ASCII char.
   const effective=g.length+g.filter(x=>/[^\x00-\x7F]/.test(x)).length;
   if(effective<12)return 'Use a passphrase of at least 12 characters. Longer is stronger; there is no reset if you forget it.';
-  if(pass.length>1024)return 'Passphrase too long (max 1024 characters).';
   if(!pass.trim())return 'That passphrase is only whitespace. Use a passphrase of at least 12 characters with real words or symbols.';
   if(new Set(g).size===1)return 'That passphrase is one repeated character. Use a longer, varied passphrase; there is no reset if you forget it.';
   if(new Set(g).size<4)return 'That passphrase uses too few different characters. Use a longer, varied passphrase; there is no reset if you forget it.';
@@ -1224,7 +1258,7 @@ $('onchain').onclick=()=>busy('onchain','onchain',['gen','restore','sign','verif
     const t=setTimeout(()=>{if(ctl)ctl.abort()},15000);
     try{
       const call=async body=>{const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},signal:ctl?ctl.signal:undefined,body:JSON.stringify(body)});
-        if(!r.ok)throw new Error('RPC HTTP '+r.status);const jj=await r.json();
+        if(!r.ok)throw new Error('RPC HTTP '+r.status);const jj=await rpcJson(r);
         if(!jj||typeof jj!=='object'||Array.isArray(jj)||jj.jsonrpc!=='2.0'||jj.id!==body.id)throw new Error('malformed RPC response');
         if(jj.error)throw new Error('RPC error: '+((typeof jj.error.message==='string'&&errText(jj.error.message,120))||'unknown'));return jj};
       const cj=await call({jsonrpc:'2.0',id:0,method:'eth_chainId',params:[]});
@@ -1347,15 +1381,15 @@ function validAnchorLog(l,wk,id,ctx,topic0){
     typeof l.data==='string'&&/^0x[0-9a-fA-F]{128}$/.test(l.data)&&
     l.data.slice(26,66).toLowerCase()===wk.creator.slice(2).toLowerCase()&&
     (!ctx||!ctx.mh||l.data.slice(66).toLowerCase()===ctx.mh)&&
-    typeof l.blockNumber==='string'&&/^0x[0-9a-fA-F]+$/.test(l.blockNumber)&&
+    typeof l.blockNumber==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(l.blockNumber)&&
     typeof l.transactionHash==='string'&&/^0x[0-9a-fA-F]{64}$/.test(l.transactionHash)&&
     typeof l.blockHash==='string'&&/^0x[0-9a-fA-F]{64}$/.test(l.blockHash)&&
-    (l.logIndex===undefined||(typeof l.logIndex==='string'&&/^0x[0-9a-fA-F]+$/.test(l.logIndex)))}
+    (l.logIndex===undefined||(typeof l.logIndex==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(l.logIndex)))}
 async function anchorEvent(wk,id,ctx,onProgress){
   const topic0='0x'+hex(keccak_256(new TextEncoder().encode('Anchored(bytes32,address,bytes32)')));
   let head;
   try{const bn=await rpc('eth_blockNumber',[]);
-    if(typeof bn!=='string'||!/^0x[0-9a-fA-F]+$/.test(bn))throw new Error('malformed block number from RPC');
+    if(typeof bn!=='string'||!/^0x[0-9a-fA-F]{1,16}$/.test(bn))throw new Error('malformed block number from RPC');
     head=Number(BigInt(bn))}catch(e){return{state:'error',error:e.message}}
   const from=DEPLOY_BLOCK[wk.version];
   if(head<from)return{state:'error',error:'RPC head is before the contract deployment block'};
@@ -1645,8 +1679,11 @@ $('rotExecute').onclick=()=>busy('rotation','rotExecute',STATE,async()=>{try{
 }catch(e){out('coinOut','Execute failed: '+e.message,'bad')}});
 $('rotRead').onclick=()=>busy('rotation','rotRead',['rotRead'],async()=>{try{
   const{oldA}=rotInputs(false);await requireChain196();
-  const w=wordsOf(await ethCall(callData('pendingRotation(address)',[addrWord(oldA)],[])));
-  const succ=wordsOf(await ethCall(callData('successorAccount(address)',[addrWord(oldA)],[])));
+  const pendRaw=await ethCall(callData('pendingRotation(address)',[addrWord(oldA)],[]));
+  const succRaw=await ethCall(callData('successorAccount(address)',[addrWord(oldA)],[]));
+  if(typeof pendRaw!=='string'||pendRaw.length>450||typeof succRaw!=='string'||succRaw.length>66)
+    throw new Error('malformed rotation data from RPC');
+  const w=wordsOf(pendRaw),succ=wordsOf(succRaw);
   const succAddr=succ.length?'0x'+succ[0].slice(24):null;
   if(w.length<7||BigInt('0x'+w[0])===BigInt(0))
     return out('coinOut','No pending rotation for '+oldA+
