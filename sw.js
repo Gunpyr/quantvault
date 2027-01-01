@@ -1,7 +1,7 @@
 // QuantVault offline shell. Caches ONLY the app shell; the seed is never
 // networked, so nothing secret can enter this cache. Bump VERSION per build
 // (keep in step with the index.html footer build stamp).
-const VERSION='quantvault-2027-01-01-multi-tab-send';
+const VERSION='quantvault-2027-01-01-undo-destructive';
 const SHELL=['./','index.html','scrypt-worker.js','manifest.webmanifest','assets/icon-192.png','assets/icon-512.png','assets/icon-maskable-512.png','assets/apple-touch-icon.png'];
 const SHELL_PATHS=new Set(SHELL.map(s=>new URL(s,self.registration.scope).pathname));
 self.addEventListener('install',e=>{
@@ -30,8 +30,12 @@ self.addEventListener('fetch',e=>{
         const c=r.clone();
         e.waitUntil(shellCache().then(cc=>cc.put(u.origin+u.pathname,c)))}
       return r;
-    }).catch(()=>shellCache().then(c=>c.match('index.html',{ignoreSearch:true}))
-      .then(hit=>hit||Response.error())));
+    }).catch(()=>SHELL_PATHS.has(u.pathname)
+      ?shellCache().then(c=>c.match('index.html',{ignoreSearch:true}))
+        .then(hit=>hit||Response.error())
+      // Deep paths 404 online; serving the shell there offline broke its
+      // relative manifest/icon/worker references silently (DL-3).
+      :Response.error()));
     return}
   e.respondWith(shellCache()
     .then(c=>c.match(e.request,{ignoreSearch:true}))

@@ -319,3 +319,21 @@ copy, seed display auto-hide 60s/hide/pagehide, restore-cancel clears
 field, keygen-into-locals + secret wiping). 10/10, fee 15/15,
 wallet-events 12/12, csp 20/20, supply 43/43. Stamp multi-tab-send.
 No deploy/spend/register.
+
+## Round 49 — 2027-01-01 09:14 WAT deep-link / URL-state injection (static)
+See TEST-LEDGER.md Round 49: no URL state is read (injection clean), but
+DL-1 secret-in-URL never scrubbed/warned, DL-2 frame-refusal echoed raw
+href, DL-3 SW offline shell served for deep paths. Fixes applied Round 50.
+
+## Round 50 — 2027-01-01 10:14 WAT undo / destructive-action recovery
+17 assertions, headless Chromium, stubbed clipboard, no spend. Pre-fix
+9 pass / 8 fail. Fixed: signing a second work silently destroyed the
+previous proof if never copied/shared — proofSaved tracked, re-sign over
+an unsaved proof confirms first (after validation; Cancel keeps it,
+copy/share disarms); file selection overwrote the title with no undo —
+Clear file now restores the pre-file title, never reverting a user edit;
+DL-1..3 applied (URL params scrubbed + exposed-seed warning, frame link
+origin+path only, SW offline fallback shell-paths only). 17/17 pass,
+fuzz-deep errors [], csp 20/20, supply 43/43, file-input 16/16,
+offline 11/11, multi-tab 10/10, unslop 0. Stamp undo-destructive.
+No deploy/spend/register.
