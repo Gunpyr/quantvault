@@ -18,12 +18,22 @@ if(window.top!==window.self){
   a.rel='noopener noreferrer';a.textContent=bare;
   p.append(a);s.append(h,p);document.body.append(s);
 }else{
-// Nothing legitimate arrives by URL: no field is prefilled from query or
-// fragment. Scrub both (except the #main skip link) before anything else
-// so a seed/proof pasted into a link does not sit in the address bar,
-// history and sync; the notice below explains why (DL-1).
-const linkParams=!!location.search||(!!location.hash&&location.hash!=='#main');
-if(linkParams)try{history.replaceState(null,'',location.pathname)}catch{}
+// Nothing legitimate arrives by URL except a Web Share Target share: the
+// installed PWA declares share_target (manifest), so the OS may open it
+// with exactly title/text/url query params. Only that exact shape (each
+// param at most once, no others, no fragment but the #main skip link) is
+// intake, loaded for review below and never acted on automatically; every
+// other query/fragment keeps the DL-1 treatment. Either way scrub both
+// before anything else so shared content (or a seed pasted into a link)
+// does not sit in the address bar, history and sync.
+const shareParams=new URLSearchParams(location.search);
+const shareKeys=[...shareParams.keys()];
+const shared=(shareKeys.length&&shareKeys.every(k=>k==='title'||k==='text'||k==='url')&&
+  new Set(shareKeys).size===shareKeys.length&&(!location.hash||location.hash==='#main'))
+  ?{title:shareParams.get('title')||'',text:shareParams.get('text')||'',
+    url:shareParams.get('url')||''}:null;
+const linkParams=(!!location.search&&!shared)||(!!location.hash&&location.hash!=='#main');
+if(location.search||linkParams)try{history.replaceState(null,'',location.pathname)}catch{}
 const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
 const unhex=h=>{if(typeof h!=='string')throw new Error('invalid hex');h=h.trim().replace(/^0x/i,'').replace(/\s+/g,'');if(!/^[0-9a-fA-F]+$/.test(h)||h.length%2||h.length>20000)throw new Error('invalid hex');return new Uint8Array(h.match(/.{2}/g).map(x=>parseInt(x,16)))};
 const canon=o=>JSON.stringify(Object.fromEntries(Object.entries(o).sort(([a],[b])=>a<b?-1:1)));
@@ -83,6 +93,52 @@ const out=(id,msg,cls,field,short)=>{const e=$(id);e.textContent='';const s=docu
   if(field&&cls==='bad'){const f=$(field);if(f){f.setAttribute('aria-invalid','true');
     f.setAttribute('aria-describedby',id+'Status')}}};
 if(linkParams)out('idOut','Link parameters are ignored: QuantVault never reads a seed, proof or work from a URL, so they were removed from the address bar. Never put a backup seed in a URL; if that link contained your seed, treat it as exposed and move to a new identity.','bad');
+// Share-target intake: fill fields for review only. Nothing generates,
+// signs, verifies or connects on its own, so a hostile link wearing the
+// share shape can at most prefill text the user then chooses to sign.
+// Caps refuse rather than truncate the text (truncation would silently
+// change the bytes being sealed); the title cap matches the manifest cap
+// signing already applies, and shortening it is disclosed. Runs now and
+// again after the pageshow field reset below (which would otherwise wipe
+// the intake); never on a bfcache restore, where the heap is intact and
+// the user may already have edited or signed the shared content.
+const applyShared=()=>{if(!shared)return;
+  const go=id=>{const e=$(id);if(e&&e.scrollIntoView)e.scrollIntoView({block:'center'})};
+  if(!shared.title&&!shared.text&&!shared.url)
+    out('signOut','Shared content was empty, so nothing was loaded. Paste the work below, or choose a file.','bad');
+  else if(/^(0x)?[0-9a-fA-F]{64}$/.test(shared.text.trim()))
+    out('idOut','Shared content looks like a backup seed, so it was not loaded. Never share a seed to any app or put it in a URL; if that share came from a link, treat the seed as exposed and move to a new identity.','bad');
+  else if(shared.text.length>20000||shared.url.length>2048)
+    out('signOut','Shared content is too large to load from a share link, so nothing was loaded. Paste the work below, or choose it as a file instead.','bad');
+  else{
+    let proofShare=false;
+    const t=shared.text.trim();
+    if(t.startsWith('{')){try{const p=JSON.parse(t);
+      proofShare=!!(p&&typeof p==='object'&&!Array.isArray(p)&&p.manifest&&
+        p.manifest.app==='QuantVault'&&typeof p.publicKey==='string'&&
+        typeof p.signature==='string')}catch{}}
+    if(proofShare){
+      $('proofIn').value=t;go('proofIn');
+      out('verifyOut','Shared proof loaded. Nothing was verified automatically: check it, then press Verify proof.');
+    }else{
+      const notes=[];
+      if(shared.title){
+        const clean=disp(shared.title).trim(),short=trunc(clean,200);
+        if(short!==clean)notes.push('The shared title was shortened to 200 characters.');
+        if(short)$('title').value=short}
+      let body=shared.text;
+      if(shared.url){
+        let okUrl=false;
+        try{const u=new URL(shared.url);okUrl=u.protocol==='http:'||u.protocol==='https:'}catch{}
+        if(!okUrl)notes.push('The shared link was ignored: only http(s) links are loaded.');
+        else if(!body.includes(shared.url))body=body?body+'\n'+shared.url:shared.url}
+      if(body)$('text').value=body;
+      go('title');
+      out('signOut','Shared content loaded below for review. Nothing was signed automatically: generate or restore your identity, check the title and text, then press Sign work.'+
+        (notes.length?' '+notes.join(' '):''));
+    }}};
+applyShared();
+
 // Async ops lock every button whose state they read/write (coin draft is unrelated and stays live).
 // busyOp also guards programmatic dispatchEvent, which bypasses disabled. identitySeq/proof
 // snapshots stop a stale completion overwriting newer state if inputs change mid-flight.
@@ -783,7 +839,8 @@ addEventListener('pageshow',e=>{
   const d={title:'My work',price:'0.01',royalty:'10'};
   for(const id of['importSeed','encPass','encBackup','title','text','proofIn','price',
     'royalty','workId','coin','guardians','rotOld','rotNew','rotOldFp','rotNewFp']){
-    const el=$(id);if(el)el.value=d[id]||''}});
+    const el=$(id);if(el)el.value=d[id]||''}
+  applyShared()}); // a share-target intake survives the reset; autofill does not
 $('gen').onclick=()=>busy('identity','gen',STATE,async()=>{try{
   if(!globalThis.crypto?.getRandomValues)
     return out('idOut','Secure random is unavailable in this browser, so no identity can be generated here. Use a current browser over https.','bad');
