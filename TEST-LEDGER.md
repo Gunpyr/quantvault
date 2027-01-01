@@ -458,3 +458,50 @@ BUGS FOUND+FIXED (app/main.js): (1) No cost transparency — feeQuote() reads et
 Post-fix 15/15; regressions fuzz-deep errors [], csp 20/20, supply 43/43, roadmap 26/26, wallet-events 12/12, wallet-failure 27/27, stale-preview 6/6, unslop detector 0, 375px preview screenshot app-screenshot-fee-preview.png judged clean (no overflow). Rebuilt stamp fee-affordability (index 131,623B).
 Residual: eth_gasPrice is the legacy suggestion; EIP-1559 wallets may set a different final fee (preview says wallet sets final fee); fee estimate uses wallet gas units, actual gas used may be lower; balance/fee reads are quorum-merged advisory values, not proof. No deploy/spend/register.
 Parent upload: index.html, sw.js, app/main.js, app/bundle.js, scripts/fee-affordability.mjs, README.md, AUDIT.md, TEST-LEDGER.md.
+
+## 2027-01-01 07:14 WAT — Level: secret taint / data-flow audit STATIC review (Round 47)
+Method constraint: an execution-risk system notice on this directory barred running/importing/testing/opening-in-editor its content this run. Plain-text reading only (app/main.js secret paths, index.html Step 1 markup, scrypt-worker.js tail). No browser render, no code execution, NO fixes applied, AUDIT.md not edited. Fixes below are exact and ready pending Festus approving processing of this content.
+Exact tests (static taint graph, sources: seed Uint8Array, keys.secretKey, encPass value, importSeed value; sinks checked): (1) network fetch — only RPC POSTs (eth_call/eth_getLogs/receipt/block/nonce/gasPrice/balance + precompile verify), payloads carry public manifest/pk/sig/claim/address/work-id, no seed/secretKey/passphrase reference in any fetch body. PASS. (2) wallet requests — eth_chainId/accounts/estimateGas/sendTransaction/switch/add only, tx data public. PASS. (3) share sheet — proof JSON only, seed never offered. PASS. (4) console — one SW-unavailable warn, no secret. PASS. (5) clipboard — copySeed/copyEnc/copyProof snapshot-guarded (round 39); fallback textarea aria-hidden, removed synchronously, focus/selection restored. PASS. (6) passphrase field clearing — exportEnc clears before any exit, restoreEnc clears on success/failure/cancel/reject paths, pageshow (fresh + persisted) clears importSeed+encPass. PASS. (7) worker — seed never enters scrypt worker; passphrase bytes+salt in, derived key out; worker fills its passphrase copy with 0 after deriving. PASS. (8) seedSaved transitions — every assignment site enumerated (identity, exportSeed, copySeed, copyEnc). FAIL, see TAINT-1. (9) displayed-seed lifetime — every idOut writer + visibilitychange/pagehide/timeout handlers enumerated. FAIL, see TAINT-2. (10) importSeed clearing on restore cancel/failure vs success. FAIL, see TAINT-3. (11) old-secret wiping on identity replacement + identity() assignment order. FAIL (low), see TAINT-4.
+New bugs (unfixed, exact fixes ready):
+- TAINT-1 (data loss): exportSeed sets seedSaved=true merely for DISPLAYING the seed (main.js:757), disarming beforeunload and the overwrite confirm even if the user never transcribed/copied it — directly contradicting the encrypted path's own rule at main.js:870 ("displaying is not saving"). Generate -> Export backup -> close tab without saving = silent identity loss with no warning. Fix: exportSeed must not set seedSaved; only copySeed/copyEnc completion does (manual transcribers get one leave-warning they can dismiss). Update the export status text to say the page will keep warning until copied/saved.
+- TAINT-2 (exposure window): a displayed backup seed stays in #idOut indefinitely — no timeout, no clear on visibilitychange/pagehide, no clear when signing/verifying/sending later steps, survives bfcache restore, and prints (round 16 print path). Screen-share, shoulder-surf, or a later print leaks the identity long after export. Fix: auto-clear the seed display after 60s and on visibilitychange->hidden/pagehide (replace with fingerprint-only identity summary + "seed hidden, export again to view"), keeping seedSaved state unchanged.
+- TAINT-3 (residual field secret): plain Restore clears #importSeed only on success; cancelling the overwrite confirm (or identity() throwing) leaves the pasted seed sitting in the password field indefinitely, while restoreEnc clears its passphrase on cancel. Fix: clear importSeed on cancel as well; keep-on-failure only for format errors the user is correcting.
+- TAINT-4 (low, memory hygiene + half-identity): identity() assigns seed=s before ml_dsa65.keygen(seed) (main.js:717), so a keygen throw leaves new seed paired with old keys; old seed/secretKey and passBytes/raw derived-key arrays are never fill(0)-wiped on replacement (GC-only). Fix: keygen into locals first, assign seed+keys together, wipe old seed/secretKey and passphrase/key byte arrays after use.
+Not done / next levels not yet used: fix application + browser verification blocked by execution-risk notice (needs Festus go-ahead). Unused levels: multi-tab simultaneous send, undo/destructive-action recovery, error-recovery dead-end audit, deep-link/URL-state injection, share-target manifest, reduced-data/contrast media queries.
+Parent upload: none this round (ledger only) until fixes approved/applied.
+
+## 2027-01-01 08:14 WAT — Level: multi-tab simultaneous send (scripts/multi-tab-send.mjs) + TAINT-1..4 fixes applied
+New level: busyOp locks one tab only; two tabs shared nothing. Same-origin
+two-page stubbed wallet/RPC, 10 assertions. Pre-fix FAIL: tab B opened a
+duplicate anchor preview while tab A's preview was open (and by extension
+could confirm a duplicate license payment while A's wallet prompt/receipt
+poll was pending and simulation still passed).
+Exact tests: B blocked with another-tab message + 0 sends while A preview
+open; B previews after A cancels; B blocked + 0 sends while A's confirmed
+send hangs in the wallet; B free after A anchors; closing A releases the
+lock for B; no-Web-Locks fallback still anchors; export displays seed;
+hiding tab clears displayed seed; display-only export still triggers
+overwrite warning; cancelling plain Restore clears pasted seed field;
+pageerrors [].
+BUGS FOUND+FIXED (app/main.js): (1) Cross-tab duplicate send — sendTx now
+holds a Web Lock ('quantvault-send', ifAvailable) across the whole
+preview->confirm->receipt span; a second tab fails closed naming the other
+tab, closing the holder releases it (no stale lease). No-Web-Locks browsers
+keep old behaviour (residual; confirm-time re-simulation still catches an
+already-mined duplicate). (2) Round 47 TAINT-1..4 applied: exportSeed no
+longer sets seedSaved (displaying is not saving; only copy completion
+does); displayed seed auto-hides after 60s and on visibilitychange->hidden/
+pagehide; cancelling plain Restore clears #importSeed; identity() keygens
+into locals before assigning and wipes old seed/secretKey, encKey wipes
+passphrase/key bytes after use.
+Post-fix 10/10; regressions fee-affordability 15/15, wallet-events 12/12,
+csp 20/20, supply-chain 43/43. Rebuilt stamp multi-tab-send (index
+132,821B). No deploy/spend/register.
+Residual: lock is per-origin per-browser-profile — a second browser/device
+can still duplicate; preview left open in one tab blocks sends in others
+until cancelled/closed (message says so).
+Not done / next levels not yet used: undo/destructive-action recovery,
+error-recovery dead-end audit, deep-link/URL-state injection, share-target
+manifest, reduced-data/contrast media queries.
+Parent upload: index.html, sw.js, app/main.js, app/bundle.js,
+scripts/multi-tab-send.mjs, README.md, AUDIT.md, TEST-LEDGER.md.

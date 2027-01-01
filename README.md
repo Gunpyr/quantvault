@@ -231,7 +231,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 46 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 48 recorded audit/test rounds (2026-12-30 to
 2027-01-01), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:

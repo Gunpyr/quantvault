@@ -301,3 +301,21 @@ between the coin and guardians sends. No deploy/spend/register.
 
 ## Round 46 — 2027-01-01 06:14 WAT fee + balance affordability
 15 assertions, stubbed wallet/RPC per-endpoint. Pre-fix 0/15: confirm preview showed gas units only — no fee in OKB, no wallet balance, no total; a license priced above the balance reached the dialog and failed only in the wallet, and balance/gas-price moves under the open dialog sent on a stale preview. Fixed: feeQuote() quorum-reads eth_gasPrice + eth_getBalance (rpcAgree merges quantities conservatively: higher gas price with wild-gap disagreement, lower balance), preview shows estimated fee/balance/total + shortfall warning, balance<value blocks pre-dialog naming both amounts, confirm-time re-quote fails closed on drain or fee >2x+0.0001 OKB. Malformed/down fee reads degrade to unavailable, never block alone. 15/15, fuzz-deep [], csp 20/20, supply 43/43, roadmap 26/26, wallet-events 12/12, wallet-failure 27/27, stale-preview 6/6, unslop 0, 375px screenshot clean. Stamp fee-affordability. Residual: legacy gasPrice suggestion vs wallet EIP-1559 final fee; advisory quorum values. No deploy/spend/register.
+
+## Round 47 — 2027-01-01 07:14 WAT secret taint / data-flow (static)
+See TEST-LEDGER.md Round 47: TAINT-1 display-only export disarmed the
+seed-loss guard, TAINT-2 displayed seed never auto-hid, TAINT-3 restore
+cancel left the pasted seed in the field, TAINT-4 half-identity on keygen
+throw + no secret wiping. Fixes applied in Round 48.
+
+## Round 48 — 2027-01-01 08:14 WAT multi-tab simultaneous send
+10 assertions, two same-origin tabs, stubbed wallet/RPC. Pre-fix tab B
+opened a duplicate preview while tab A's was open; a duplicate license
+payment could confirm while A's send was pending unmined. Fixed: Web Lock
+held across preview->confirm->receipt in sendTx, second tab fails closed
+naming the other tab, closing the holder releases it; no-Web-Locks
+fallback unchanged (residual). TAINT-1..4 also fixed (seedSaved only on
+copy, seed display auto-hide 60s/hide/pagehide, restore-cancel clears
+field, keygen-into-locals + secret wiping). 10/10, fee 15/15,
+wallet-events 12/12, csp 20/20, supply 43/43. Stamp multi-tab-send.
+No deploy/spend/register.
