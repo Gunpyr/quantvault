@@ -369,3 +369,24 @@ harness repaired), keyboard 41/41, error-recovery 25/25, fuzz-deep [],
 unslop 0, dark/light screenshots judged. Stamp preference-media.
 Residual: manifest splash colours cannot vary by scheme.
 No deploy/spend/register.
+
+## Round 53 — 2027-01-01 14:14 WAT Web Share Target (receiving shares)
+40 assertions, headless Chromium, no spend. Pre-fix the manifest had no
+share_target, so the installed PWA could not receive shares and a genuine
+share-shaped URL got the DL-1 seed-exposure warning with nothing loaded.
+Fixed: share_target GET title/text/url in the manifest; intake accepts
+only that exact shape (no unknown/duplicate params, no fragment but
+#main — DL-1 otherwise), scrubs the URL either way, fills fields for
+review only (nothing auto-generates/signs/verifies/connects), title
+disp-cleaned/capped 200 with disclosure, oversize text refused whole
+never truncated, non-http(s) url dropped disclosed, seed-shaped text
+refused with exposure warning and never echoed, proof JSON routed to the
+verify field unverified. Harness caught the autofill pageshow reset
+wiping intake: applyShared() reapplies after the reset, never on bfcache
+restore. 40/40, csp 20/20, supply 43/43, offline 11/11, installability
+23/23, autofill 41/41, undo 17/17, fuzz-deep [], unslop 0;
+page-lifecycle harness stale since TAINT-1 repaired (16/16). Stamp
+share-target. Residual: GET share length limits (OS/browser/host);
+share-shape links can prefill fields, review-before-sign is the guard;
+registers only after parent upload + PWA refresh.
+No deploy/spend/register.

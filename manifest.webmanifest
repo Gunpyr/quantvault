@@ -36,5 +36,14 @@
    "form_factor": "narrow",
    "label": "QuantVault on a phone: generate an identity, seal work, verify it"
   }
- ]
+ ],
+ "share_target": {
+  "action": ".",
+  "method": "GET",
+  "params": {
+   "title": "title",
+   "text": "text",
+   "url": "url"
+  }
+ }
 }
