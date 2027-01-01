@@ -352,3 +352,20 @@ choose-again/clear-and-paste. 25/25 pass, fuzz-deep/csp 20/20/supply
 43/43/undo 17/17/file-input 16/16/keyboard 41/41 regression, unslop 0.
 Stamp error-recovery. Residual: never-settling clipboard/share/wallet
 prompt holds its guard by design (Rounds 39/24).
+
+## Round 52 — 2027-01-01 12:14 WAT user-preference media queries
+42 assertions, emulated dark/contrast-more/print/reduced-data. Pre-fix
+15 fails: no dark scheme at all (light paper, white fields, no
+color-scheme, single light theme-color), contrast-more inert, print
+muted 5.97, and .card p specificity silently overrode .step (labels
+15px muted, never 12px amber). Fixed CSS-only: dark variable palette
+keeping the ledger identity, color-scheme: light dark, theme-color by
+media, contrast-more strengthening in both schemes, print variable
+reset (no light ink on white when printing from dark), .card p.step.
+Reduced-data clean (index+icon only, 135,679B, no CSS imagery; media
+not emulatable here, verified by request log). 42/42, csp 20/20,
+supply 43/43, print-share 13/13, forced-colors 19/19 (stale tab-start
+harness repaired), keyboard 41/41, error-recovery 25/25, fuzz-deep [],
+unslop 0, dark/light screenshots judged. Stamp preference-media.
+Residual: manifest splash colours cannot vary by scheme.
+No deploy/spend/register.
