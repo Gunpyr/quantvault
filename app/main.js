@@ -174,9 +174,15 @@ function askConfirm(title,body,sendLabel,cancelLabel){
     // set, so every later confirm auto-cancelled for the whole session —
     // no send, no identity replace, reload (identity loss) the only exit.
     try{d.showModal()}catch{confirmResolve=null;confirmInvoker=null;res(false);return}
+    // Wheel/touch on the backdrop scrolls the page behind the modal
+    // (overscroll-behavior on the dialog cannot stop it: the backdrop is
+    // not a scroll container, the root scroller is the target). Lock root
+    // scroll while open; scrollbar-gutter:stable prevents layout shift.
+    document.documentElement.style.overflow='hidden';
     $('confirmCancel').focus()})}
 function closeConfirm(v){
   const d=$('confirmDlg'),r=confirmResolve;confirmResolve=null;
+  document.documentElement.style.overflow='';
   if(d&&d.open)d.close();
   if(confirmInvoker&&confirmInvoker.id&&!confirmInvoker.disabled&&document.contains(confirmInvoker))
     confirmInvoker.focus(); // if busy() disabled it, busy's finally restores focus
