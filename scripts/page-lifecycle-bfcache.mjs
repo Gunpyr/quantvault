@@ -31,6 +31,7 @@ async function page(cfg={}){
   const p=await ctx.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
   await p.addInitScript(cfg=>{
     window.__cfg=cfg;window.__sendStarted=false;window.__txs=[];
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});
     if(cfg.autoConfirm)new MutationObserver(()=>{
       const d=document.getElementById('confirmDlg');
       if(d&&d.open)document.getElementById('confirmSend').click()})
@@ -69,7 +70,7 @@ async function page(cfg={}){
 }
 async function signed(s){
   await s.p.click('#gen');await s.p.waitForTimeout(400);
-  await s.p.click('#exportSeed');await s.p.waitForTimeout(150); // seedSaved
+  await s.p.click('#copySeed');await s.p.waitForTimeout(150); // seedSaved (TAINT-1: display-only export no longer disarms)
   await s.set('title','Lifecycle work');await s.set('text','lifecycle body');
   await s.set('price','5');await s.set('royalty','25');
   await s.p.click('#sign');await s.p.waitForTimeout(700);
