@@ -418,3 +418,38 @@ Static review found zero translate protection: page translation could rewrite se
 
 ## Round 58 — 2027-01-01 19:14 WAT seed re-entry / field confusion
 28 assertions, headless Chromium, known seed, RPC intercepted, no spend. Pre-fix: title = backup seed signed, proof JSON carried the seed as title. Fixed: seedIn() refuses the exact current seed (0x/uppercase/embedded/spaced-bytes forms) in title, coin URL, guardians, workId and rotation fingerprints before any signing/RPC/wallet step — all public or permanent surfaces the 64-hex seed is easily confused with; seed-shaped non-current title gets a Cancel-default confirm (hash titles still sign on explicit confirm); share-target seed-shaped title dropped+disclosed with field cleared; text drag-drop into fields no longer blocked as a failed file drop. Seed as work text still signs hash-only, proof contains no seed. 28/28 pass, fuzz-deep [], csp 20/20, supply 43/43, share-target 40/40, file-input 16/16, keyboard 41/41, wheel 25/25, unslop 0. Stamp seed-field-confusion, index 140,887B. Residual: unloaded-identity seed pasted as workId/fingerprint/coin segment is shape-identical to a legit public 64-hex value and cannot be refused (title excepted). No deploy/spend/register; parent upload index.html/sw.js/app/scripts/AUDIT/ledger.
+
+## Round 59 — 2027-01-01 20:14 WAT layout shift / scroll anchoring (static)
+See TEST-LEDGER.md Round 59: execution-risk notice barred running/testing
+this directory, so plain-text static review only, no code fixes applied.
+Clean: no webfont/body-image CLS, scrollbar-gutter stable, dialog top-layer
+immune to shifts behind it. Found CLS-1 SW update bar in-flow at page top
+(two-step ≈110-150px mobile shift on controllerchange, can fire mid-tap),
+CLS-2 .out no reserved height (async verdicts grow ≈137px; 60s seed
+auto-hide shrinks and pulls controls up under the finger), CLS-3 .status
+reserves 1 line for up to 13 lines of visible text, CLS-4 wallet-picker
+insertion pushes Anchor ≈78px, CLS-5 install-button appearance shifts
+header, CLS-6 offline label swap widens #onchain. Exact fixes in ledger,
+pending Festus approval to process this content. No deploy/spend/register.
+
+## Round 60 — 2027-01-01 21:14 WAT wake-lock / screen-sleep during long waits (static)
+See TEST-LEDGER.md Round 60: execution-risk notice barred running/testing
+this directory, so plain-text static review only, no code fixes applied.
+Clean: seed hides on lock/hide (60s timer is backstop), wallet reminders
+report true elapsed after sleep, slept-on confirm previews re-validate
+before send, anchor-scan absence never claimed from errored waves. Found
+WAKE-1 receipt-poll 120s deadline is wall-clock, so phone auto-lock or
+switching to the wallet app consumes it with zero polls run; on wake it
+throws not-confirmed, discards a first-seen receipt without its confirming
+poll, and releases the lock — duplicate-send invitation for a possibly
+final tx. WAKE-2 no wake lock on anchor scan/scrypt/wallet waits (scan
+restarts from zero after sleep), WAKE-3 scrypt 90s worker timeout kills a
+healthy worker after sleep and forces main-thread fallback, WAKE-4 RPC
+15s aborts/2.5s quorum grace turn local suspension into false
+could-not-reach/single-source degradation, WAKE-5 wake lock must never
+cover seed display, WAKE-6 no completion signal on return from wallet app.
+Exact fixes in ledger, pending Festus approval to process this content.
+No deploy/spend/register.
+
+## Round 61 — 2027-01-01 22:14 WAT colour-vision deficiency / colour-only signals
+27 assertions, Machado CVD simulation on shipped colours + live Chromium computed styles (screen/print/dark). Pre-fix 16 pass / 10 fail. Fixed: ok/bad verdicts were colour-only and near-identical under deuteranopia (sim distance 0.040) and achromatopsia (0.057) — bad now #ffb3c2 (luminance-separated, deut 0.183 / prot 0.193 / trit 0.765 / achroma 0.221, contrast 10.57) plus solid-vs-dashed left rule in the output padding (no text shift, survives forced-colors/print); aria-invalid fields had no visual style at all (--bad defined, never used) — now --bad border + inset ring, dashed CanvasText outline in forced-colors, --bad defined for dark (#ff8fa8, 7.49:1; light value leaking into dark was 2.19:1); printed ok/bad spans kept screen colours on white (Signed proof 1.78:1, FAILED 2.15:1) — print forces black, rule style still distinguishes. 27/27 pass, print-share 13/13, preference-media 42/42, csp 20/20, supply 43/43, fuzz-deep clean, forced-colors 19/19, unslop 0, screenshot judged clean. CSS only, rebuilt colour-vision, index 141,262B. Residual: simulation is a population model, not a real CVD user; CLS-1..6 + WAKE-1..6 still pending approval.
