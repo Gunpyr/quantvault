@@ -1,7 +1,7 @@
 // QuantVault offline shell. Caches ONLY the app shell; the seed is never
 // networked, so nothing secret can enter this cache. Bump VERSION per build
 // (keep in step with the index.html footer build stamp).
-const VERSION='quantvault-2027-01-01-stale-preview';
+const VERSION='quantvault-2027-01-01-wallet-events';
 const SHELL=['./','index.html','scrypt-worker.js','manifest.webmanifest','assets/icon-192.png','assets/icon-512.png','assets/icon-maskable-512.png','assets/apple-touch-icon.png'];
 const SHELL_PATHS=new Set(SHELL.map(s=>new URL(s,self.registration.scope).pathname));
 self.addEventListener('install',e=>{
