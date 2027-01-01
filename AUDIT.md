@@ -337,3 +337,18 @@ origin+path only, SW offline fallback shell-paths only). 17/17 pass,
 fuzz-deep errors [], csp 20/20, supply 43/43, file-input 16/16,
 offline 11/11, multi-tab 10/10, unslop 0. Stamp undo-destructive.
 No deploy/spend/register.
+
+## Round 51 — 2027-01-01 11:14 WAT error-recovery dead-end audit
+25 assertions, headless Chromium, stubbed wallet/RPC/clipboard, no spend.
+Clean: bad-seed/empty-sign/bad-proof/RPC-down/wallet-reject/clipboard-fail/
+wrong-passphrase/file-read failures all preserve inputs and state, release
+locks, and recover on retry in-session. Fixed: (1) askConfirm showModal
+throw left confirmResolve set — every later confirm auto-cancelled all
+session (no sends/identity replace; reload = identity loss was the only
+exit), now fails closed and clears; (2) restore "invalid hex" now names
+64-hex format; (3) bad proof paste raw JSON.parse error now says fix or
+clear paste to use held proof; (4) file-read failure now names
+choose-again/clear-and-paste. 25/25 pass, fuzz-deep/csp 20/20/supply
+43/43/undo 17/17/file-input 16/16/keyboard 41/41 regression, unslop 0.
+Stamp error-recovery. Residual: never-settling clipboard/share/wallet
+prompt holds its guard by design (Rounds 39/24).
