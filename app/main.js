@@ -517,7 +517,22 @@ async function feeQuote(gasUnits){
   try{balance=qty(await rpc('eth_getBalance',[walletAddr,'latest']))}catch{}
   return{gasPrice,balance,
     fee:gasUnits!==null&&gasPrice!==null?gasUnits*gasPrice:null}}
-async function sendTx(outId,label,data,value,previewLines,target){target=target||CONTRACT;
+// Multi-tab guard: busyOp locks one tab only. Two tabs could both
+// preview the same anchor/license, and while tab A's wallet prompt or
+// receipt poll was pending (first tx unmined, simulation still passing)
+// tab B could confirm a duplicate payment. A Web Lock held for the
+// whole preview->confirm->receipt span makes the second tab fail
+// closed with an explanation; closing the holding tab releases it, so
+// there is no stale lease. Browsers without Web Locks keep the old
+// behaviour (documented residual); the confirm-time re-simulation
+// still catches a duplicate that has already mined.
+async function sendTx(outId,label,data,value,previewLines,target){
+  if(navigator.locks&&navigator.locks.request)
+    return navigator.locks.request('quantvault-send',{ifAvailable:true},lock=>{
+      if(!lock)throw new Error('Another QuantVault tab is already sending a transaction, or has a send preview open. Finish or cancel it in that tab first, then try again here. Nothing was sent from this tab.');
+      return sendTxInner(outId,label,data,value,previewLines,target)});
+  return sendTxInner(outId,label,data,value,previewLines,target)}
+async function sendTxInner(outId,label,data,value,previewLines,target){target=target||CONTRACT;
   const degradedAtStart=rpcDegraded;
   if(!walletAddr)await connectWallet(outId);
   await assertWalletCurrent(outId);
@@ -711,10 +726,15 @@ async function copyText(t){try{await navigator.clipboard.writeText(t);return tru
 async function readBytes(f){if(f.arrayBuffer)return new Uint8Array(await f.arrayBuffer());
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(new Uint8Array(r.result));
     r.onerror=()=>rej(new Error('could not read file'));r.readAsArrayBuffer(f)})} // Blob.arrayBuffer is Safari 14+
-let seed,keys,proof,works=0,seedSaved=true,pendingFile=null,lastEncBlob=null; // dropped file held directly when DataTransfer ctor is unavailable (older Safari) // nothing exists only in this page until a seed is generated
+let seed,keys,proof,works=0,seedSaved=true,pendingFile=null,lastEncBlob=null,seedHideTimer=null; // dropped file held directly when DataTransfer ctor is unavailable (older Safari) // nothing exists only in this page until a seed is generated
 async function identity(s,restored){
   if(!(s instanceof Uint8Array)||s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)');
-  const seq=++identitySeq;seed=s;keys=ml_dsa65.keygen(seed);proof=undefined;works=0;seedSaved=!!restored;lastEncBlob=null;
+  const seq=++identitySeq;
+  const newKeys=ml_dsa65.keygen(s); // keygen first: a throw must not pair a new seed with old keys
+  if(seed&&seed!==s)seed.fill(0);
+  if(keys&&keys.secretKey)keys.secretKey.fill(0);
+  seed=s;keys=newKeys;proof=undefined;works=0;seedSaved=!!restored;lastEncBlob=null;
+  clearTimeout(seedHideTimer);
   // Outputs from the previous identity are stale the moment it is replaced: a displayed
   // proof/passport the app no longer holds would mislead (verify/mint already refuse).
   for(const[id,msg]of[['signOut','Nothing signed yet.'],['verifyOut','Sign something first.'],
@@ -754,8 +774,26 @@ $('gen').onclick=()=>busy('identity','gen',STATE,async()=>{try{
     return out('idOut','Secure random is unavailable in this browser, so no identity can be generated here. Use a current browser over https.','bad');
   if(!await confirmOverwrite())return;
   await identity(crypto.getRandomValues(new Uint8Array(32)),false)}catch(e){out('idOut','Failed: '+e.message,'bad')}});
-$('exportSeed').onclick=()=>{if(!seed)return out('idOut','Generate identity first.','bad');seedSaved=true;
-  out('idOut','BACKUP SEED (keep secret, anyone with it owns this identity): '+hex(seed),undefined,undefined,'Backup seed shown in identity output. Keep it secret.')};
+// Displaying the seed is not saving it (same rule as the encrypted
+// path): seedSaved stays false until Copy actually completes, so the
+// leave/overwrite warnings stay armed for a user who only looked.
+// The display auto-hides after 60s and when the tab is hidden/left:
+// a seed left in the output indefinitely leaks to screen-share, a
+// later print, or a bfcache restore long after export.
+function hideSeedDisplay(){
+  clearTimeout(seedHideTimer);
+  const el=$('idOut');
+  if(el&&el.textContent.startsWith('BACKUP SEED'))
+    out('idOut','Backup seed hidden for safety. The identity is still loaded; use Export backup to view the seed again.')}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)hideSeedDisplay()});
+addEventListener('pagehide',hideSeedDisplay);
+$('exportSeed').onclick=()=>{if(!seed)return out('idOut','Generate identity first.','bad');
+  out('idOut','BACKUP SEED (keep secret, anyone with it owns this identity): '+hex(seed)+
+    '\nThis display hides itself after 60 seconds or when you leave this tab. '+
+    'Showing the seed is not saving it: until you copy it with "Copy backup seed" '+
+    '(or store an encrypted backup), this page will keep warning before you leave or replace the identity.',
+    undefined,undefined,'Backup seed shown in identity output. Keep it secret.');
+  clearTimeout(seedHideTimer);seedHideTimer=setTimeout(hideSeedDisplay,60000)};
 $('copySeed').onclick=async()=>{if(busyOp)return status('idOut','Wait for the current operation to finish, then copy.',true);
   if(!seed)return out('idOut','Generate identity first.','bad');
   if(!copyStart('idOut'))return;
@@ -770,7 +808,7 @@ $('restore').onclick=()=>{let s;try{s=unhex($('importSeed').value.trim());
     if(s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)')}
   catch(e){return out('idOut','Restore failed: '+e.message,'bad','importSeed')}
   busy('identity','restore',STATE,async()=>{try{
-    if(!await confirmOverwrite())return out('idOut','Restore cancelled. Current identity kept.');
+    if(!await confirmOverwrite()){$('importSeed').value='';return out('idOut','Restore cancelled. Current identity kept. The pasted seed was cleared from the field.')}
     await identity(s,true);$('importSeed').value=''}
     catch(e){out('idOut','Restore failed: '+e.message,'bad','importSeed')}})};
 
@@ -835,7 +873,9 @@ async function encKey(pass,salt,rawForm){
   try{raw=await workerKey(bytes,salt)}
   catch{raw=await scryptAsync(bytes,salt,
     {N:131072,r:8,p:1,dkLen:32,maxmem:512*1024*1024,asyncTick:5})}
-  return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])}
+  finally{bytes.fill(0)}
+  try{return await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['encrypt','decrypt'])}
+  finally{raw.fill(0)}}
 // Timing equalisation: a malformed backup used to reject in milliseconds
 // while a wrong passphrase took a full scrypt, so response time alone
 // told an attacker whether a blob was well-formed. Every blob-shape
