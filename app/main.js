@@ -284,6 +284,21 @@ function rpcAgree(method,a,b){ // returns {ok,value} ; value is the merged answe
     // Parallel heads differ by a block or two; a large gap is a stale or
     // lying endpoint. Take the higher head so scans cover both claims.
     return d<=BigInt(120)?{ok:true,value:'0x'+(x>y?x:y).toString(16)}:{ok:false}}
+  if(method==='eth_gasPrice'||method==='eth_getBalance'){
+    // Advisory fee/balance reads: quantities may legitimately differ a
+    // little between endpoints (price moved, a transfer landed), and
+    // quantity encoding variants (0x0 vs 0x00) must not read as lies.
+    // Merge conservatively: higher gas price, lower balance — never
+    // claim a cheaper fee or a richer wallet than both endpoints
+    // support. A wild gas-price gap is a stale/lying endpoint: fail
+    // so the caller degrades to fee-unavailable.
+    const qty=x=>typeof x==='string'&&/^0x[0-9a-fA-F]{1,64}$/.test(x)?BigInt(x):null;
+    const x=qty(a),y=qty(b);if(x===null||y===null)return{ok:false};
+    if(method==='eth_getBalance')
+      return{ok:true,value:'0x'+(x<y?x:y).toString(16)};
+    const hi=x>y?x:y,lo=x>y?y:x;
+    if(hi>lo*BigInt(4)&&hi-lo>BigInt(1000000000))return{ok:false};
+    return{ok:true,value:'0x'+hi.toString(16)}}
   if(method==='eth_getTransactionByHash'){
     // Mempool visibility legitimately differs per node: one endpoint not
     // seeing a pending tx is not degradation or disagreement, take the
@@ -488,6 +503,20 @@ function blockTimeISO(blk,expectNumber,expectHash){
 // is backed up. The confirm preview itself is not guarded: nothing has
 // been sent yet, reloading there is a safe escape.
 let txInFlight=false;
+// Fee/balance quote for the confirm preview. Gas units alone told the
+// user nothing about cost: the preview never priced the fee in OKB,
+// never showed the wallet balance, and a license above the balance
+// (or a gas-price spike under the open dialog) was only discovered
+// as a wallet rejection. Advisory only: malformed/unreachable reads
+// degrade to null fields and never block a send by themselves; the
+// one hard block is a successfully-read balance below the value.
+async function feeQuote(gasUnits){
+  const qty=x=>typeof x==='string'&&/^0x[0-9a-fA-F]{1,64}$/.test(x)?BigInt(x):null;
+  let gasPrice=null,balance=null;
+  try{gasPrice=qty(await rpc('eth_gasPrice',[]))}catch{}
+  try{balance=qty(await rpc('eth_getBalance',[walletAddr,'latest']))}catch{}
+  return{gasPrice,balance,
+    fee:gasUnits!==null&&gasPrice!==null?gasUnits*gasPrice:null}}
 async function sendTx(outId,label,data,value,previewLines,target){target=target||CONTRACT;
   const degradedAtStart=rpcDegraded;
   if(!walletAddr)await connectWallet(outId);
@@ -500,10 +529,25 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
     [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}],outId);
     // A malformed estimate must degrade to "unavailable", not kill the send
     // in BigInt() before the preview the user is meant to approve.
-    if(typeof g==='string'&&/^0x[0-9a-fA-F]+$/.test(g))gas=g}catch{}
+    if(typeof g==='string'&&/^0x[0-9a-fA-F]{1,16}$/.test(g))gas=g}catch{}
+  const gasUnits=gas?BigInt(gas):null;
+  const quote=await feeQuote(gasUnits);
+  if(quote.balance!==null&&quote.balance<value)
+    throw new Error('Insufficient OKB: wallet balance '+fmtOKB(quote.balance)+
+      ' OKB is below the '+fmtOKB(value)+' OKB value of this transaction. '+
+      'Nothing was sent. Top up the wallet, then try again.');
   const preview=previewLines.concat([
     'Contract: '+target,'From: '+walletAddr,'Value: '+fmtOKB(value)+' OKB',
-    gas?'Estimated gas: '+BigInt(gas).toString()+' (wallet sets the final fee)':'Gas estimate unavailable; wallet will estimate.',
+    gas?'Estimated gas: '+gasUnits.toString()+' units':'Gas estimate unavailable; wallet will estimate.',
+    quote.fee!==null?'Estimated network fee: ~'+fmtOKB(quote.fee)+
+      ' OKB (gas estimate x current gas price; wallet sets the final fee)'
+      :'Estimated network fee: unavailable; check the fee in your wallet before approving.',
+    quote.balance!==null?'Wallet balance: '+fmtOKB(quote.balance)+' OKB'
+      :'Wallet balance: unavailable; check it in your wallet before approving.',
+    ...(quote.fee!==null?['Estimated total: '+fmtOKB(value+quote.fee)+' OKB']:[]),
+    ...(quote.balance!==null&&quote.fee!==null&&quote.balance<value+quote.fee?
+      ['Warning: your balance may not cover the value plus the estimated fee. '+
+       'The wallet may reject this, or the fee may come in lower; top up to be safe.']:[]),
     'Simulation passed, and is re-checked when you confirm in case chain state changed. Your wallet will ask you to confirm.'+
     (rpcDegraded>degradedAtStart?
       '\nWarning: one X Layer RPC was unreachable, so the simulation is single-source and was not cross-checked.':'')]).join('\n');
@@ -533,6 +577,20 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
      'Nothing was sent. Check the current state, then try again for a fresh preview.'
     :'Could not re-check this transaction before sending ('+e.message+'). '+
      'Nothing was sent. Retry when the connection is back.')}
+  // Economics can move under the dialog too: balance drained below the
+  // value, or the gas price spiked so the approved fee estimate no
+  // longer applies. Re-quote and fail closed on either; an unreadable
+  // re-quote degrades to the wallet's own checks, as at preview time.
+  const requote=await feeQuote(gasUnits);
+  if(requote.balance!==null&&requote.balance<value)
+    throw new Error('Insufficient OKB now: wallet balance '+fmtOKB(requote.balance)+
+      ' OKB is below the '+fmtOKB(value)+' OKB value; it changed while the '+
+      'preview was open. Nothing was sent. Top up, then try again for a fresh preview.');
+  if(quote.fee!==null&&requote.fee!==null&&
+     requote.fee>quote.fee*BigInt(2)+BigInt('100000000000000'))
+    throw new Error('The estimated network fee rose from ~'+fmtOKB(quote.fee)+
+      ' OKB to ~'+fmtOKB(requote.fee)+' OKB while the preview was open, so '+
+      'the preview no longer applies. Nothing was sent. Try again for a fresh preview.');
   const hash=await wreq('eth_sendTransaction',
     [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}],outId);
   if(typeof hash!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(hash))
