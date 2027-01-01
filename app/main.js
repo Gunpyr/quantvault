@@ -113,7 +113,12 @@ function askConfirm(title,body,sendLabel,cancelLabel){
     $('confirmBody').textContent=body;
     $('confirmSend').textContent=sendLabel||'Send transaction';
     $('confirmCancel').textContent=cancelLabel||'Cancel: send nothing';
-    d.showModal();$('confirmCancel').focus()})}
+    // showModal throws if the dialog is already open (or detached): the
+    // executor throw would reject this promise but leave confirmResolve
+    // set, so every later confirm auto-cancelled for the whole session —
+    // no send, no identity replace, reload (identity loss) the only exit.
+    try{d.showModal()}catch{confirmResolve=null;confirmInvoker=null;res(false);return}
+    $('confirmCancel').focus()})}
 function closeConfirm(v){
   const d=$('confirmDlg'),r=confirmResolve;confirmResolve=null;
   if(d&&d.open)d.close();
@@ -731,9 +736,11 @@ async function copyText(t){try{await navigator.clipboard.writeText(t);return tru
   if(prev&&prev!==document.body&&document.contains(prev)&&prev.focus){prev.focus();
     if(sel&&prev.setSelectionRange)try{prev.setSelectionRange(sel[0],sel[1])}catch{}}
   return ok}
-async function readBytes(f){if(f.arrayBuffer)return new Uint8Array(await f.arrayBuffer());
+async function readBytes(f){ // name the escape: the broken file stays selected
+  const fail=()=>new Error('could not read the selected file. Choose the file again, or clear the file and paste text instead.');
+  if(f.arrayBuffer){try{return new Uint8Array(await f.arrayBuffer())}catch{throw fail()}}
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(new Uint8Array(r.result));
-    r.onerror=()=>rej(new Error('could not read file'));r.readAsArrayBuffer(f)})} // Blob.arrayBuffer is Safari 14+
+    r.onerror=()=>rej(fail());r.readAsArrayBuffer(f)})} // Blob.arrayBuffer is Safari 14+
 let seed,keys,proof,works=0,seedSaved=true,proofSaved=true,pendingFile=null,lastEncBlob=null,seedHideTimer=null; // dropped file held directly when DataTransfer ctor is unavailable (older Safari) // nothing exists only in this page until a seed is generated
 async function identity(s,restored){
   if(!(s instanceof Uint8Array)||s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)');
@@ -814,7 +821,9 @@ $('copySeed').onclick=async()=>{if(busyOp)return status('idOut','Wait for the cu
   finally{copyBusy=false}};
 $('restore').onclick=()=>{let s;try{s=unhex($('importSeed').value.trim());
     if(s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)')}
-  catch(e){return out('idOut','Restore failed: '+e.message,'bad','importSeed')}
+  catch(e){return out('idOut','Restore failed: '+(e.message==='invalid hex'
+    ?'that is not a backup seed. Paste the 64 hex characters from Export backup (32 bytes), with no spaces or extra text.'
+    :e.message),'bad','importSeed')}
   busy('identity','restore',STATE,async()=>{try{
     if(!await confirmOverwrite()){$('importSeed').value='';return out('idOut','Restore cancelled. Current identity kept. The pasted seed was cleared from the field.')}
     await identity(s,true);$('importSeed').value=''}
@@ -1076,7 +1085,12 @@ $('shareProof').onclick=async()=>{if(busyOp==='sign'||busyOp==='identity')return
       :'Copied the previous proof. The current proof was not copied.',!ok||proof!==p)}
   finally{copyBusy=false}};
 const check=p=>!!verifiedMsg(p);
-function currentProof(){const raw=$('proofIn')?.value.trim();if(raw&&raw.length>100000)throw new Error('proof too large');return raw?JSON.parse(raw):proof}
+function currentProof(){const raw=$('proofIn')?.value.trim();
+  if(raw&&raw.length>100000)throw new Error('pasted proof too large. Paste only the proof JSON, or clear the paste to use the proof signed above.');
+  if(!raw)return proof;
+  // Raw JSON.parse errors ("Unexpected token...") name no recovery, and a
+  // stale bad paste silently overrides the held proof on every check.
+  try{return JSON.parse(raw)}catch{throw new Error('the pasted proof is not valid JSON. Fix the paste, or clear it to use the proof signed above.')}}
 $('verify').onclick=()=>{if(busyOp)return out('verifyOut','Wait for the current operation to finish, then verify.','bad');try{
   const p=currentProof();
   if(!p)return out('verifyOut','Sign something or paste a proof JSON first.','bad');
