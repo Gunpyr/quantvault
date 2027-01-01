@@ -465,16 +465,36 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
     throw new Error('Wallet returned an invalid transaction hash. Check your wallet activity before retrying: a transaction may still have been submitted.');
   out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+'\nWaiting for confirmation...');
   const deadline=Date.now()+120000; // wall-clock bound: a slow RPC cannot stretch this past 2 minutes
+  // A first-seen receipt is not final: a reorg can remove it, move it to
+  // another block, or flip its status, and declaring ANCHORED (or
+  // "reverted", inviting a duplicate payment) on one sighting reports a
+  // chain state that may not survive. Require the identical receipt
+  // (status + block + blockHash) on two consecutive polls; a vanished or
+  // changed receipt resets the count and polling continues.
+  let seen=null;
   while(Date.now()<deadline){await new Promise(r=>setTimeout(r,2000));
     const rc=await rpc('eth_getTransactionReceipt',[hash]).catch(()=>null);
-    // Only a well-formed receipt for THIS hash counts: a malformed or
-    // foreign receipt must never read as anchored/licensed success.
+    // Only a well-formed receipt for THIS hash counts: a malformed,
+    // foreign, or hashless receipt must never read as success.
     if(rc&&typeof rc==='object'&&!Array.isArray(rc)&&(rc.status==='0x0'||rc.status==='0x1')&&
        typeof rc.blockNumber==='string'&&/^0x[0-9a-fA-F]+$/.test(rc.blockNumber)&&
-       (rc.transactionHash===undefined||String(rc.transactionHash).toLowerCase()===hash.toLowerCase())){
+       typeof rc.transactionHash==='string'&&rc.transactionHash.toLowerCase()===hash.toLowerCase()){
+      const key=rc.status+'|'+rc.blockNumber.toLowerCase()+'|'+
+        (typeof rc.blockHash==='string'?rc.blockHash.toLowerCase():'');
+      if(key!==seen){seen=key;
+        out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+
+          '\nSeen in block '+BigInt(rc.blockNumber).toString()+
+          '; waiting for it to stick (reorg check)...');continue}
       if(rc.status==='0x0')throw new Error('Transaction reverted onchain: '+EXPLORER+'/tx/'+hash);
       const blk=await rpc('eth_getBlockByNumber',[rc.blockNumber,false]).catch(()=>null);
-      return{hash,block:rc.blockNumber,timestamp:blockTimeISO(blk,rc.blockNumber)}}}
+      // The block at that height may have been replaced since the
+      // receipt; its time is only the anchor time if it is the
+      // receipt's block.
+      return{hash,block:rc.blockNumber,timestamp:blockTimeISO(blk,rc.blockNumber,
+        typeof rc.blockHash==='string'&&/^0x[0-9a-fA-F]{64}$/.test(rc.blockHash)?rc.blockHash:undefined)}}
+    if(seen!==null){seen=null;
+      out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+
+        '\nReceipt disappeared (possible reorg); waiting for it to reappear...')}}
   throw new Error('Sent but not confirmed within 2 minutes. Check '+EXPLORER+'/tx/'+hash)
   }finally{txInFlight=false}}
 
