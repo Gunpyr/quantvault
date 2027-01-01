@@ -275,6 +275,15 @@ function rpcAgree(method,a,b){ // returns {ok,value} ; value is the merged answe
     // Parallel heads differ by a block or two; a large gap is a stale or
     // lying endpoint. Take the higher head so scans cover both claims.
     return d<=BigInt(120)?{ok:true,value:'0x'+(x>y?x:y).toString(16)}:{ok:false}}
+  if(method==='eth_getTransactionByHash'){
+    // Mempool visibility legitimately differs per node: one endpoint not
+    // seeing a pending tx is not degradation or disagreement, take the
+    // object. Extra fields (gasPrice, v, accessList) differ by client;
+    // only identity fields must agree.
+    if(a===null||b===null)return{ok:true,value:a===null?b:a};
+    const pick=o=>({hash:o&&o.hash,nonce:o&&o.nonce,from:o&&o.from});
+    return JSON.stringify(normRpc(pick(a)))===JSON.stringify(normRpc(pick(b)))?
+      {ok:true,value:a}:{ok:false}}
   if(method==='eth_getTransactionReceipt'||method==='eth_getBlockByNumber'){
     if(a===null||b===null)return(a===null&&b===null)?{ok:true,value:null}
       :{ok:true,value:a===null?b:a,degraded:true}; // one endpoint behind the other
@@ -471,8 +480,8 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
   // chain state that may not survive. Require the identical receipt
   // (status + block + blockHash) on two consecutive polls; a vanished or
   // changed receipt resets the count and polling continues.
-  let seen=null;
-  while(Date.now()<deadline){await new Promise(r=>setTimeout(r,2000));
+  let seen=null,poll=0,txNonce=null,txSeen=false,unknownStreak=0,note='';
+  while(Date.now()<deadline){await new Promise(r=>setTimeout(r,2000));poll++;
     const rc=await rpc('eth_getTransactionReceipt',[hash]).catch(()=>null);
     // Only a well-formed receipt for THIS hash counts: a malformed,
     // foreign, or hashless receipt must never read as success.
@@ -492,10 +501,51 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
       // receipt's block.
       return{hash,block:rc.blockNumber,timestamp:blockTimeISO(blk,rc.blockNumber,
         typeof rc.blockHash==='string'&&/^0x[0-9a-fA-F]{64}$/.test(rc.blockHash)?rc.blockHash:undefined)}}
-    if(seen!==null){seen=null;
+    if(seen!==null){seen=null;note='';
       out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+
-        '\nReceipt disappeared (possible reorg); waiting for it to reappear...')}}
-  throw new Error('Sent but not confirmed within 2 minutes. Check '+EXPLORER+'/tx/'+hash)
+        '\nReceipt disappeared (possible reorg); waiting for it to reappear...')}
+    // Mempool lifecycle, checked on alternate polls: a hash that never
+    // gets a receipt is not one thing. Speed-up/cancel in the wallet
+    // replaces it (same nonce, new hash — the original will NEVER
+    // confirm, and the replacement may already have completed the
+    // action, so a generic "not confirmed" invites a duplicate resend);
+    // an earlier pending tx can block its nonce; it can be dropped; or
+    // the RPCs may never have seen it. Advisory only: malformed,
+    // foreign or disagreeing answers change nothing, and only a
+    // nonce proven consumed by a different tx stops the wait early.
+    if(poll%2===1){
+      const[tx,countRaw]=await Promise.all([
+        rpc('eth_getTransactionByHash',[hash]).catch(()=>undefined),
+        rpc('eth_getTransactionCount',[walletAddr,'latest']).catch(()=>undefined)]);
+      const count=typeof countRaw==='string'&&/^0x[0-9a-fA-F]+$/.test(countRaw)?
+        BigInt(countRaw):null;
+      const validTx=tx&&typeof tx==='object'&&!Array.isArray(tx)&&
+        typeof tx.hash==='string'&&tx.hash.toLowerCase()===hash.toLowerCase()&&
+        typeof tx.from==='string'&&tx.from.toLowerCase()===walletAddr.toLowerCase()&&
+        typeof tx.nonce==='string'&&/^0x[0-9a-fA-F]+$/.test(tx.nonce);
+      let next=note;
+      if(validTx){txSeen=true;txNonce=BigInt(tx.nonce);unknownStreak=0;
+        next=count!==null&&count<txNonce&&tx.blockNumber===null?
+          'This transaction is queued behind an earlier pending transaction from your account (its nonce is '+
+          txNonce+', your account is at nonce '+count+'). Do not resend: both could mine and duplicate this action. '+
+          'Speed up or cancel the earlier transaction in your wallet, then keep waiting here.':''}
+      else if(tx===null){unknownStreak++;
+        if(txSeen&&unknownStreak>=2&&count!==null&&txNonce!==null&&count>txNonce)
+          throw new Error('Transaction was replaced or cancelled in your wallet: nonce '+txNonce+
+            ' was used by a different transaction, so the original hash will never confirm. '+
+            'Check your wallet activity before doing anything else: a speed-up replacement may already have '+
+            'completed this action, and resending could duplicate it. Original transaction: '+EXPLORER+'/tx/'+hash);
+        if(unknownStreak>=2&&!txSeen)
+          next='X Layer RPCs do not see this transaction yet. It may still be propagating, or it may only exist in your '+
+          'wallet. Do not resend: check your wallet activity. Still waiting...';
+        else if(unknownStreak>=2&&count!==null&&count===txNonce)
+          next='X Layer RPCs no longer see this transaction and its nonce ('+txNonce+') is still unused, so it may have '+
+          'been dropped from the mempool. Your wallet may still resubmit it, so do not resend yet: check your '+
+          'wallet activity first. Still waiting in case it reappears...'}
+      if(next!==note){note=next;
+
+        out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+'\n'+(note||'Waiting for confirmation...'))}}}
+  throw new Error('Sent but not confirmed within 2 minutes. '+(note?note+' ':'')+'Check '+EXPLORER+'/tx/'+hash)
   }finally{txInFlight=false}}
 
 const STATE=['gen','exportSeed','copySeed','restore','sign','copyProof','shareProof','verify','tamper','onchain','mint','passport','clearFile','connectWallet','anchorBtn','buyLicense','checkAnchor','exportEnc','copyEnc','restoreEnc','readPassport','withdrawBtn','coinBtn','rotPropose','rotApprove','rotCancel','rotExecute','rotRead'];
