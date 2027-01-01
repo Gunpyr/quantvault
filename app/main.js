@@ -197,13 +197,22 @@ const badChecksum=a=>{const h=a.slice(2);
   return /[a-f]/.test(h)&&/[A-F]/.test(h)&&a!==checksumAddr(a)};
 const isZeroAddr=a=>/^0x0{40}$/i.test(a||'');
 // Exact decimal OKB -> wei. No float, no exponent, max 18 decimals.
-function parseOKB(t){t=String(t).trim();if(!/^\d+(\.\d{1,18})?$/.test(t))return null;
-  const[i,f='']=t.split('.');const wei=BigInt(i)*BigInt('1000000000000000000')+BigInt(f.padEnd(18,'0')||'0');
+// '.5' is unambiguous and accepted; the preview canonicalises it to 0.5
+// before anything is signed. Significant-digit cap BEFORE BigInt():
+// decimal conversion is quadratic, so a million-digit paste in an engine
+// whose number input retains it would freeze the page only to be rejected
+// (>=61 integer digits is always >=2^256 wei). Leading zeros stay exact.
+function parseOKB(t){t=String(t).trim();if(!/^(\d+(\.\d{0,18})?|\.\d{1,18})$/.test(t))return null;
+  const[i0,f='']=t.split('.');const i=i0.replace(/^0+/,'')||'0';
+  if(i.length>60)return null;
+  const wei=BigInt(i)*BigInt('1000000000000000000')+BigInt(f.padEnd(18,'0')||'0');
   return wei<BigInt(2)**BigInt(256)?wei:null} // >=2^256 wei cannot encode in a uint256 word
 function fmtOKB(wei){const s=wei.toString().padStart(19,'0');const i=s.slice(0,-18),f=s.slice(-18).replace(/0+$/,'');
   return f?i+'.'+f:i}
-function parseRoyaltyBps(t){t=String(t).trim();if(!/^\d+(\.\d{1,2})?$/.test(t))return null;
-  const[i,f='']=t.split('.');const bps=Number(i)*100+Number(f.padEnd(2,'0')||'0');return bps<=10000?bps:null}
+function parseRoyaltyBps(t){t=String(t).trim();if(!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(t))return null;
+  const[i0,f='']=t.split('.');const i=i0.replace(/^0+/,'')||'0';
+  if(i.length>3)return null; // >100% before Number() ever sees a huge string
+  const bps=Number(i)*100+Number(f.padEnd(2,'0')||'0');return bps<=10000?bps:null}
 const workIdOf=(msg,pk)=>'0x'+hex(keccak_256(new Uint8Array([...keccak_256(msg),...keccak_256(pk)])));
 // v2 custom-error selectors -> plain text. RPC error.data carries these;
 // discarding it left every v2 revert as a bare "execution reverted".
