@@ -390,3 +390,19 @@ share-target. Residual: GET share length limits (OS/browser/host);
 share-shape links can prefill fields, review-before-sign is the guard;
 registers only after parent upload + PWA refresh.
 No deploy/spend/register.
+
+## Round 54 — 2027-01-01 15:14 WAT overscroll / pull-to-refresh / scroll-chaining
+26 assertions, headless Chromium, no spend. Pre-fix 11 pass / 14 fail: no
+overscroll-behavior anywhere, so pull-to-refresh reloads and horizontal
+overscroll swipe-navigates away from the memory-only identity/proof;
+wheeling past the proof box end chained into page scroll (751->1351);
+wheel on the confirm backdrop scrolled the page behind the modal.
+Fixed: html,body overscroll-behavior:contain; .out/fields/#confirmBody
+contain; root scroll locked while confirm dialog open (released on
+close, scrollbar-gutter:stable prevents shift); dialog max-height
+100dvh-32px + overflow auto for short/zoomed viewports. Pinch-zoom and
+normal scroll verified intact. 26/26, fuzz-deep [], csp 20/20, supply
+43/43, keyboard 41/41, undo 17/17, share-target 40/40, unslop 0.
+Stamp overscroll-gestures. Residual: real-device gestures untested
+(computed style + live wheel only); iOS root overscroll support varies.
+No deploy/spend/register.
