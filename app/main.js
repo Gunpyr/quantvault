@@ -82,7 +82,7 @@ let busyOp=null,identitySeq=0;
 const busy=async(op,btn,locks,fn)=>{if(busyOp)return;busyOp=op;const b=$(btn);b.setAttribute('aria-busy','true');
   const invoker=document.activeElement;
   const els=[...new Set([...locks,...(typeof STATE!=='undefined'?STATE:[])])].map($).filter(Boolean);els.forEach(e=>e.disabled=true); // lock all: enabled-but-dead buttons mislead
-  try{return await fn()}finally{busyOp=null;els.forEach(e=>e.disabled=false);b.removeAttribute('aria-busy');
+  try{return await fn()}finally{busyOp=null;applyWalletStale();els.forEach(e=>e.disabled=false);b.removeAttribute('aria-busy');
     // Disabling the invoking button drops focus to BODY; keyboard users
     // would restart Tab order from the top. Restore it (field or button).
     const ae=document.activeElement;
@@ -131,7 +131,7 @@ const CONTRACT='0xe4a9780D5dFAbd2Ae5D6fE80f41Ed28ee53BCD5a'; // v3: claim-bound 
 const CONTRACT_V2='0x0D1eE60cD7d639604575207dB46A2464c2DdF430'; // v2 anchors/licenses stay readable
 const CONTRACT_V1='0xDD37485655735aC8A87d1f6a9e114F58FF662083'; // v1 anchors/licenses stay readable
 const EXPLORER='https://www.oklink.com/xlayer';
-let walletAddr=null,walletProvider=null,walletName='',walletPickTouched=false;
+let walletAddr=null,walletProvider=null,walletName='',walletPickTouched=false,walletStaleNote='';
 // window.ethereum is one slot that competing extensions overwrite: with
 // several wallets installed, whichever injected last silently receives every
 // request, and swapping the slot after connecting redirected later sends to
@@ -172,7 +172,7 @@ discoverWallets();
 if($('walletPick'))$('walletPick').addEventListener('change',()=>{
   walletPickTouched=true;
   if(busyOp)return;
-  if(walletAddr||walletProvider){walletAddr=null;walletProvider=null;walletName='';
+  if(walletAddr||walletProvider){walletAddr=null;walletProvider=null;walletName='';walletStaleNote='';
     out('mintOut','Wallet disconnected. Connect again to use the newly picked wallet.')}});
 const sel=sig=>hex(keccak_256(new TextEncoder().encode(sig))).slice(0,8);
 const word=v=>{let h=typeof v==='bigint'?v.toString(16):String(v).replace(/^0x/i,'');
@@ -378,6 +378,41 @@ async function wreq(method,params,outId){
       :'Wallet request failed'+(code!==undefined?' (code '+errText(code,32)+')':'')+'.');
     const err=new Error(msg);err.code=code;throw err}
   finally{clearTimeout(waitTimer)}}
+// EIP-1193 events: the wallet pushes account/chain/disconnect changes.
+// Without subscribing, the page kept claiming "Wallet connected Account: A"
+// after the user switched away — and eth_accounts can still LIST A as
+// authorized after the active account became B, so the pre-send re-read
+// passed and a send went out from the switched-away account.
+// accountsChanged is the only active-account signal. Idle: clear the
+// connection at once. Mid-operation: queue the invalidation —
+// assertWalletCurrent fails closed on it before any send, and busy()'s
+// finally applies it after a verdict that already stands (receipt poll).
+const walletEventsBound=new Set();
+function walletEventChanged(note){
+  if(!walletAddr)return;
+  if(busyOp){walletStaleNote=note;return}
+  walletAddr=null;out('mintOut',note+' Connect again to continue.','bad')}
+function applyWalletStale(){
+  if(!walletStaleNote)return;
+  const note=walletStaleNote;walletStaleNote='';
+  if(walletAddr){walletAddr=null;
+    announce($('mintOutStatus'),note+' Connect again to continue.',true)}}
+function bindWalletEvents(provider){
+  if(!provider||typeof provider.on!=='function'||walletEventsBound.has(provider))return;
+  walletEventsBound.add(provider);
+  try{
+    provider.on('accountsChanged',accts=>{
+      if(provider!==walletProvider||!walletAddr)return;
+      const next=Array.isArray(accts)&&isAddr(accts[0])?accts[0]:null;
+      if(next&&next.toLowerCase()===walletAddr.toLowerCase())return;
+      walletEventChanged(next?'Wallet account changed since connecting.':'Wallet disconnected.')});
+    provider.on('chainChanged',chain=>{
+      if(provider!==walletProvider||!walletAddr||chain196(chain))return;
+      walletEventChanged('Wallet left X Layer mainnet (chain 196).')});
+    provider.on('disconnect',()=>{
+      if(provider!==walletProvider||!walletAddr)return;
+      walletEventChanged('Wallet disconnected.')});
+  }catch{/* a wedged on() must not break connecting; pre-send re-reads remain */}}
 async function connectWallet(outId){
   if(!walletProvider){
     // Re-discover at click time: wallets inject late, and one that only
@@ -392,6 +427,7 @@ async function connectWallet(outId){
     if(chosen){walletProvider=chosen.provider;walletName=chosen.label}
     else if(window.ethereum&&typeof window.ethereum.request==='function'){
       walletProvider=window.ethereum;walletName='Browser wallet'}}
+  bindWalletEvents(walletProvider);
   let chain=await wreq('eth_chainId',undefined,outId);
   if(!chain196(chain)){
     try{await wreq('wallet_switchEthereumChain',[{chainId:'0xc4'}],outId)}
@@ -408,20 +444,23 @@ async function connectWallet(outId){
   if(!Array.isArray(accts)||!isAddr(accts[0]))throw new Error('Wallet returned no account.');
   if(!chain196(await wreq('eth_chainId',undefined,outId)))
     throw new Error('Wallet left X Layer mainnet (chain 196) while connecting. Switch network in your wallet, then connect again.');
-  walletAddr=accts[0];
+  walletAddr=accts[0];walletStaleNote=''; // this read is newer than any queued event
   return walletAddr}
 // The wallet can change chain or account after connecting (including while
 // the in-app confirm dialog is open). Sending then would put value on the
 // wrong chain, or from an account the preview never showed. Re-verify both
 // immediately before every send.
 async function assertWalletCurrent(outId){
+  if(walletStaleNote){const note=walletStaleNote;walletStaleNote='';walletAddr=null;
+    throw new Error(note+' Nothing was sent. Connect again, then retry.')}
   if(!chain196(await wreq('eth_chainId',undefined,outId)))
     throw new Error('Wallet is no longer on X Layer mainnet (chain 196). Nothing was sent. Switch network in your wallet, then try again.');
   let accts;try{accts=await wreq('eth_accounts',undefined,outId)}
   catch(e){throw new Error('Could not confirm the wallet account ('+e.message+'). Nothing was sent.')}
   if(!Array.isArray(accts)||!accts.some(a=>typeof a==='string'&&a.toLowerCase()===walletAddr.toLowerCase())){
     const old=walletAddr;walletAddr=null;
-    throw new Error('Wallet account changed since connecting ('+old+' is no longer the active account). Nothing was sent. Connect again, then retry.')}}
+    throw new Error('Wallet account changed since connecting ('+old+' is no longer the active account). Nothing was sent. Connect again, then retry.')}
+  walletStaleNote=''}
 // Block time is only trusted when the block is the one asked for and the
 // timestamp is a plausible hex quantity. A huge/future/zero/malformed value
 // must degrade to "unavailable", never throw after a confirmed send or
