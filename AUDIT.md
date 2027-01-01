@@ -406,3 +406,6 @@ normal scroll verified intact. 26/26, fuzz-deep [], csp 20/20, supply
 Stamp overscroll-gestures. Residual: real-device gestures untested
 (computed style + live wheel only); iOS root overscroll support varies.
 No deploy/spend/register.
+
+## Round 55 — 2027-01-01 16:14 WAT text selection / select-all scope
+22 assertions, headless Chromium, seed displayed + signed proof, no spend. Pre-fix 7 pass / 15 fail: Ctrl/Cmd+A inside a focusable output div selected the whole document (14,137 chars), so hand-copying the proof also copied the backup seed shown in the identity output — pasting the proof anywhere would leak the seed; confirm preview had the same scope leak. Fixed: keydown handler scopes Ctrl/Cmd+A to the containing .out/#confirmBody region; fields keep native select-all, IME/Alt untouched, ::selection highlight verified. 22/22, fuzz-deep [], csp 20/20, supply 43/43, keyboard 41/41, overscroll 26/26, clipboard 17/17, unslop 0. Stamp selection-scope. Residual: deliberate cross-region drag-selection and some mobile long-press select-all remain browser-controlled; Copy buttons are the exact path. No deploy/spend/register.
