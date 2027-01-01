@@ -124,8 +124,14 @@ const applyShared=()=>{if(!shared)return;
       const notes=[];
       if(shared.title){
         const clean=disp(shared.title).trim(),short=trunc(clean,200);
-        if(short!==clean)notes.push('The shared title was shortened to 200 characters.');
-        if(short)$('title').value=short}
+        // Titles are public in every proof copy: a seed-shaped shared
+        // title is refused like seed-shaped shared text, never loaded.
+        if(/^(0x)?[0-9a-fA-F]{64}$/.test(clean)){
+          $('title').value=''; // not the shipped default either: user types their own
+          notes.push('The shared title looked like a backup seed (64 hex characters), so it was not loaded: titles are public in a proof. Type a title yourself.')}
+        else{
+          if(short!==clean)notes.push('The shared title was shortened to 200 characters.');
+          if(short)$('title').value=short}}
       let body=shared.text;
       if(shared.url){
         let okUrl=false;
@@ -804,6 +810,18 @@ async function readBytes(f){ // name the escape: the broken file stays selected
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(new Uint8Array(r.result));
     r.onerror=()=>rej(fail());r.readAsArrayBuffer(f)})} // Blob.arrayBuffer is Safari 14+
 let seed,keys,proof,works=0,seedSaved=true,proofSaved=true,pendingFile=null,lastEncBlob=null,seedHideTimer=null; // dropped file held directly when DataTransfer ctor is unavailable (older Safari) // nothing exists only in this page until a seed is generated
+// Field-confusion guard: the backup seed (64 hex) looks exactly like the
+// public values around it (fingerprint, work ID, hash title), so a paste
+// or drag of the displayed seed into a public field is a plausible slip
+// with permanent consequences (proof copies, onchain coin/fingerprint,
+// RPC work-ID lookup). The exact current seed is refused in every
+// public-bound field, however it is dressed up (0x, uppercase, embedded
+// in a URL or sentence, spaced bytes): stripping non-hex and looking
+// for the seed sequence catches all of those, and a match can only be
+// the seed itself. Text/file CONTENT is hash-only and is not checked.
+const seedIn=value=>{if(!seed||typeof value!=='string')return false;
+  return value.toLowerCase().replace(/[^0-9a-f]/g,'').includes(hex(seed))};
+const seedShaped=value=>/^(0x)?[0-9a-fA-F]{64}$/.test(String(value||'').trim());
 async function identity(s,restored){
   if(!(s instanceof Uint8Array)||s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)');
   const seq=++identitySeq;
@@ -1074,6 +1092,13 @@ $('sign').onclick=()=>busy('sign','sign',STATE,async()=>{try{
     if(t.length>50*1024*1024)return out('signOut','Text over 50MB limit.','bad','text');
     bytes=new TextEncoder().encode(t);
     if(bytes.length>50*1024*1024)return out('signOut','Text over 50MB limit.','bad','text')}
+  if(seedIn(name))return out('signOut','That title contains your backup seed. Titles are public: the title is signed into the manifest and shared in every copy of the proof, so signing it would give away this identity. Remove the seed from the title, then sign. Nothing was signed.','bad','title');
+  // A seed-shaped title that is not the current seed may be an old or
+  // paper seed (identity not loaded) or a legitimate public hash.
+  if(seedShaped(name)&&!await askConfirm('Title looks like a secret?',
+    'This title is exactly 64 hex characters, the shape of a backup seed. Titles are public in every copy of the proof. If this is a backup seed, cancel and never sign it. Only continue if it is a public hash or fingerprint.',
+    'Sign with this title','Cancel: do not sign'))
+    return out('signOut','Signing cancelled. The seed-shaped title was not signed.','bad','title');
   const now=new Date();
   // A grossly wrong device clock mints a backdated proof, or (year 10000+)
   // a "+010000-..." stamp this app's own verifier rejects. Refuse both;
@@ -1392,6 +1417,7 @@ $('buyLicense').onclick=()=>busy('license','buyLicense',STATE,async()=>{try{
   const degradedAtStart=rpcDegraded;
   const id=$('workId').value.trim().toLowerCase();
   if(!/^0x[0-9a-f]{64}$/.test(id))return out('mintOut','Paste a work ID (0x plus 64 hex chars) first.','bad','workId');
+  if(seedIn(id))return out('mintOut','That work ID is your backup seed. A work ID is public and is sent to the X Layer RPCs to look the work up; your seed must never be pasted here. Nothing was sent.','bad','workId');
   await requireChain196();
   const{found,problems}=await findWork(id);
   if(!found.length){
@@ -1509,6 +1535,8 @@ $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try
   let coin=$('coin').value.trim();const g=$('guardians').value.trim();
   if(coin.length>2048)return out('coinOut','Coin link too long (max 2048 chars).','bad','coin');
   if(g.length>1024)return out('coinOut','Guardians list too long (max 1024 chars).','bad','guardians');
+  if(seedIn(coin))return out('coinOut','That coin link contains your backup seed. The link is stored onchain forever, readable by anyone, so saving it would give away this identity. Remove the seed from the link. Nothing was sent.','bad','coin');
+  if(seedIn(g))return out('coinOut','That guardians list contains your backup seed. Guardians are public wallet addresses (0x plus 40 hex chars); the seed must never be entered here. Nothing was sent.','bad','guardians');
   if(coin){let u;try{u=new URL(coin)}catch{u=null}
     if(!u||u.protocol!=='https:'||!u.hostname.includes('.'))
       return out('coinOut','Coin link must be a valid https:// URL','bad','coin');
@@ -1559,6 +1587,7 @@ function rotInputs(needNew){
   const fpOk=s=>!s||/^0x[0-9a-f]{64}$/.test(s);
   if(!fpOk(ofp)||!fpOk(nfp))throw new Error('Fingerprints must be 0x plus 64 hex chars (contract fingerprint from Step 1), or both blank.');
   if(!!ofp!==!!nfp)throw new Error('Give both old and new fingerprints, or leave both blank.');
+  if(seedIn(ofp)||seedIn(nfp))throw new Error('That fingerprint is your backup seed. Fingerprints are public (from Step 1) and are recorded onchain in the rotation transaction; the seed must never be entered here. Clear it and paste the contract fingerprint instead. Nothing was sent.');
   return{oldA:checksumAddr(oldA),newA:isAddr(newA)?checksumAddr(newA):newA,
     ofp:ofp?ofp.slice(2):ZERO32,nfp:nfp?nfp.slice(2):ZERO32}}
 $('rotPropose').onclick=()=>busy('rotation','rotPropose',STATE,async()=>{try{
@@ -1642,9 +1671,17 @@ $('clearFile').onclick=()=>{if(busyOp)return;pendingFile=null;fileInput.value=''
   fileTitle=null;titleBeforeFile=null;showFile();
   status('signOut','File cleared. Signing will seal the pasted text.');fileInput.focus()};
 addEventListener('dragover',e=>e.preventDefault());
-addEventListener('drop',e=>{e.preventDefault();
-  if(busyOp)return status('signOut','Wait for the current operation to finish, then drop the file.',true);
+addEventListener('drop',e=>{
   const files=e.dataTransfer?.files;
+  // Text dragged into a field is the browser's own insert (dragging a
+  // title or work text in from another app): do not preventDefault it
+  // away as a failed file drop. The seed guards above still catch a
+  // dragged seed at sign/save time. Drops anywhere else stay prevented
+  // so the page never navigates to the dropped content.
+  if((!files||!files.length)&&e.target&&/^(INPUT|TEXTAREA)$/.test(e.target.tagName||'')&&
+     e.dataTransfer&&[...(e.dataTransfer.types||[])].includes('text/plain'))return;
+  e.preventDefault();
+  if(busyOp)return status('signOut','Wait for the current operation to finish, then drop the file.',true);
   if(!files||!files.length)return status('signOut','That drop had no file (folders cannot be sealed). Drop a single file, or choose one above.',true);
   loadFile(files[0],files.length>1?` Only the first of ${files.length} dropped files was loaded.`:'');
   status('signOut',`Loaded ${disp(files[0].name)}. Review the title, then Sign work.`)});
