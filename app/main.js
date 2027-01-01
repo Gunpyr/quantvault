@@ -13,10 +13,17 @@ if(window.top!==window.self){
   const h=document.createElement('h1');h.textContent='Open QuantVault directly.';
   const p=document.createElement('p');p.className='sub';
   p.textContent='QuantVault will not run inside a frame, because a framing page could trick you into exposing your backup seed. Open it in its own tab: ';
-  const a=document.createElement('a');a.href=location.href;a.target='_top';
-  a.rel='noopener noreferrer';a.textContent=location.href;
+  const bare=location.origin+location.pathname; // never echo query/fragment: they may carry a seed (DL-2)
+  const a=document.createElement('a');a.href=bare;a.target='_top';
+  a.rel='noopener noreferrer';a.textContent=bare;
   p.append(a);s.append(h,p);document.body.append(s);
 }else{
+// Nothing legitimate arrives by URL: no field is prefilled from query or
+// fragment. Scrub both (except the #main skip link) before anything else
+// so a seed/proof pasted into a link does not sit in the address bar,
+// history and sync; the notice below explains why (DL-1).
+const linkParams=!!location.search||(!!location.hash&&location.hash!=='#main');
+if(linkParams)try{history.replaceState(null,'',location.pathname)}catch{}
 const hex=b=>[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
 const unhex=h=>{if(typeof h!=='string')throw new Error('invalid hex');h=h.trim().replace(/^0x/i,'').replace(/\s+/g,'');if(!/^[0-9a-fA-F]+$/.test(h)||h.length%2||h.length>20000)throw new Error('invalid hex');return new Uint8Array(h.match(/.{2}/g).map(x=>parseInt(x,16)))};
 const canon=o=>JSON.stringify(Object.fromEntries(Object.entries(o).sort(([a],[b])=>a<b?-1:1)));
@@ -75,6 +82,7 @@ const out=(id,msg,cls,field,short)=>{const e=$(id);e.textContent='';const s=docu
     if(/Status$/.test(x.getAttribute('aria-describedby')||''))x.removeAttribute('aria-describedby')});
   if(field&&cls==='bad'){const f=$(field);if(f){f.setAttribute('aria-invalid','true');
     f.setAttribute('aria-describedby',id+'Status')}}};
+if(linkParams)out('idOut','Link parameters are ignored: QuantVault never reads a seed, proof or work from a URL, so they were removed from the address bar. Never put a backup seed in a URL; if that link contained your seed, treat it as exposed and move to a new identity.','bad');
 // Async ops lock every button whose state they read/write (coin draft is unrelated and stays live).
 // busyOp also guards programmatic dispatchEvent, which bypasses disabled. identitySeq/proof
 // snapshots stop a stale completion overwriting newer state if inputs change mid-flight.
@@ -726,14 +734,14 @@ async function copyText(t){try{await navigator.clipboard.writeText(t);return tru
 async function readBytes(f){if(f.arrayBuffer)return new Uint8Array(await f.arrayBuffer());
   return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(new Uint8Array(r.result));
     r.onerror=()=>rej(new Error('could not read file'));r.readAsArrayBuffer(f)})} // Blob.arrayBuffer is Safari 14+
-let seed,keys,proof,works=0,seedSaved=true,pendingFile=null,lastEncBlob=null,seedHideTimer=null; // dropped file held directly when DataTransfer ctor is unavailable (older Safari) // nothing exists only in this page until a seed is generated
+let seed,keys,proof,works=0,seedSaved=true,proofSaved=true,pendingFile=null,lastEncBlob=null,seedHideTimer=null; // dropped file held directly when DataTransfer ctor is unavailable (older Safari) // nothing exists only in this page until a seed is generated
 async function identity(s,restored){
   if(!(s instanceof Uint8Array)||s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)');
   const seq=++identitySeq;
   const newKeys=ml_dsa65.keygen(s); // keygen first: a throw must not pair a new seed with old keys
   if(seed&&seed!==s)seed.fill(0);
   if(keys&&keys.secretKey)keys.secretKey.fill(0);
-  seed=s;keys=newKeys;proof=undefined;works=0;seedSaved=!!restored;lastEncBlob=null;
+  seed=s;keys=newKeys;proof=undefined;works=0;seedSaved=!!restored;proofSaved=true;lastEncBlob=null;
   clearTimeout(seedHideTimer);
   // Outputs from the previous identity are stale the moment it is replaced: a displayed
   // proof/passport the app no longer holds would mislead (verify/mint already refuse).
@@ -1003,9 +1011,17 @@ $('sign').onclick=()=>busy('sign','sign',STATE,async()=>{try{
   const clockWarn=now.getUTCFullYear()>2035?`\nWARNING: device clock shows year ${now.getUTCFullYear()}. If that is wrong, fix it and sign again.`:'';
   const manifest={app:'QuantVault',version:1,title:name,sha256:await sha(bytes),size:bytes.length,chain:196,alg:'ML-DSA-65',time:now.toISOString()};
   if(seq!==identitySeq||keys!==k)return out('signOut','Identity changed during signing. Sign again.','bad');
+  // Only one proof lives in memory: signing again silently destroyed the
+  // previous proof if it was never copied/shared. Ask first (after input
+  // validation, so an invalid re-sign never prompts); Cancel keeps it.
+  if(proof&&!proofSaved&&!await askConfirm('Replace the current proof?',
+    `The current proof for "${disp(proof.manifest.title)}" was never copied or shared. Signing "${disp(name)}" replaces it and it cannot be recovered. Copy the current proof first if you still need it.`,
+    'Replace proof','Cancel: keep current proof'))
+    return out('signOut','Signing cancelled. Current proof kept. Copy it with "Copy proof" before signing something else.');
+  if(seq!==identitySeq||keys!==k)return out('signOut','Identity changed during signing. Sign again.','bad');
   const msg=new TextEncoder().encode(canon(manifest));
   const sig=ml_dsa65.sign(msg,k.secretKey);
-  proof={manifest,publicKey:hex(k.publicKey),signature:hex(sig)};works++;
+  proof={manifest,publicKey:hex(k.publicKey),signature:hex(sig)};works++;proofSaved=false;
   out('signOut',`Signed${clockWarn}\n${JSON.stringify(manifest,null,1)}\nSignature: ${sig.length} bytes\nProof JSON (save to verify anywhere):\n${JSON.stringify(proof)}`,'ok',undefined,'Signed. Proof ready in signed proof output.'+(clockWarn?' '+clockWarn.trim():''));
 }catch(e){out('signOut','Sign failed: '+e.message,'bad')}});
 // Returns the exact signed bytes that verified ({msg,legacy,pk}), or null.
@@ -1035,6 +1051,7 @@ $('copyProof').onclick=async()=>{if(busyOp==='sign'||busyOp==='identity')return 
   if(!copyStart('signOut'))return;
   const p=proof;
   try{const ok=await copyText(JSON.stringify(p));
+    if(ok&&proof===p)proofSaved=true;
     status('signOut',!ok?'Copy failed. The proof JSON is in the signed proof output below.'
       :proof===p?'Proof JSON copied. Paste it anywhere to verify.'
       :'Copied the previous proof. The current proof was not copied.',!ok||proof!==p)}
@@ -1047,11 +1064,13 @@ $('shareProof').onclick=async()=>{if(busyOp==='sign'||busyOp==='identity')return
   const p=proof,text=JSON.stringify(p);
   try{
     if(navigator.share){try{await navigator.share({title:'QuantVault proof',text});
+        if(proof===p)proofSaved=true;
         status('signOut',proof===p?'Proof shared. Anyone can paste it here to verify.'
           :'Shared the previous proof. The current proof was not shared.',proof!==p);return}
       catch(e){if(e&&e.name==='AbortError')return status('signOut','Share cancelled. Proof not sent.');
         /* other share failures fall through to copy */}}
     const ok=await copyText(text);
+    if(ok&&proof===p)proofSaved=true;
     status('signOut',!ok?'Share and copy both failed. The proof JSON is in the signed proof output below.'
       :proof===p?'No share sheet here, so the proof JSON was copied instead. Paste it anywhere to verify.'
       :'Copied the previous proof. The current proof was not copied.',!ok||proof!==p)}
@@ -1521,6 +1540,14 @@ $('rotRead').onclick=()=>busy('rotation','rotRead',['rotRead'],async()=>{try{
 // a chosen file silently beat pasted text forever with no way to clear it,
 // and the filename silently overrode an edited title.
 const fileInput=$('file');
+// Selecting a file overwrites the title field with the filename; remember
+// the pre-file title so Clear file can undo it. Replacing one file with
+// another keeps the original pre-file title, and a title the user edited
+// after selection is theirs: Clear never reverts an edit.
+let titleBeforeFile=null,fileTitle=null;
+function setFileTitle(name){
+  if(fileTitle===null||$('title').value!==fileTitle)titleBeforeFile=$('title').value;
+  fileTitle=name;$('title').value=name}
 function showFile(extra=''){const f=fileInput.files[0]||pendingFile;
   // Name the title-field copy in the announcement: it happens silently
   // otherwise, and a screen-reader user never sees the field change.
@@ -1529,10 +1556,13 @@ function showFile(extra=''){const f=fileInput.files[0]||pendingFile;
   $('clearFile').hidden=!f}
 function loadFile(f,extra){try{const dt=new DataTransfer();dt.items.add(f);fileInput.files=dt.files;pendingFile=null}
   catch{pendingFile=f} // no DataTransfer constructor (older Safari): hold the file directly, signing reads it
-  $('title').value=trunc(disp(f.name).trim()||'Untitled',200);showFile(extra)}
+  setFileTitle(trunc(disp(f.name).trim()||'Untitled',200));showFile(extra)}
 fileInput.addEventListener('change',()=>{pendingFile=null;const f=fileInput.files[0];
-  if(f)$('title').value=trunc(disp(f.name).trim()||'Untitled',200);showFile()});
-$('clearFile').onclick=()=>{if(busyOp)return;pendingFile=null;fileInput.value='';showFile();
+  if(f)setFileTitle(trunc(disp(f.name).trim()||'Untitled',200));showFile()});
+$('clearFile').onclick=()=>{if(busyOp)return;pendingFile=null;fileInput.value='';
+  if(fileTitle!==null&&$('title').value===fileTitle&&titleBeforeFile!==null)
+    $('title').value=titleBeforeFile;
+  fileTitle=null;titleBeforeFile=null;showFile();
   status('signOut','File cleared. Signing will seal the pasted text.');fileInput.focus()};
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();
