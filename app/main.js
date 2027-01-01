@@ -692,15 +692,28 @@ async function sendTxInner(outId,label,data,value,previewLines,target){target=ta
   if(typeof hash!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(hash))
     throw new Error('Wallet returned an invalid transaction hash. Check your wallet activity before retrying: a transaction may still have been submitted.');
   out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+'\nWaiting for confirmation...');
-  const deadline=Date.now()+120000; // wall-clock bound: a slow RPC cannot stretch this past 2 minutes
+  let deadline=Date.now()+120000; // wall-clock bound: a slow RPC cannot stretch this past 2 minutes
   // A first-seen receipt is not final: a reorg can remove it, move it to
   // another block, or flip its status, and declaring ANCHORED (or
   // "reverted", inviting a duplicate payment) on one sighting reports a
   // chain state that may not survive. Require the identical receipt
   // (status + block + blockHash) on two consecutive polls; a vanished or
   // changed receipt resets the count and polling continues.
-  let seen=null,poll=0,txNonce=null,txSeen=false,unknownStreak=0,note='';
-  while(Date.now()<deadline){await new Promise(r=>setTimeout(r,2000));poll++;
+  // Timer throttling: in a hidden tab the 2s poll sleep can be suspended
+  // far past the deadline, so the first sighting may land at/after it.
+  // Without a grace extension the loop then exited before the confirming
+  // poll and reported a seen-in-block tx (success or revert) as generic
+  // "not confirmed", inviting a duplicate resend. One bounded 10s
+  // extension, granted once, guarantees the confirming poll runs;
+  // flapping/vanishing receipts cannot extend it further. A detected
+  // suspension gap (>10s for a 2s sleep) earns its own one-time 10s
+  // extension even if the wake poll sees no receipt yet: zero polls
+  // ran while frozen, so the frozen time was not waiting time.
+  let seen=null,poll=0,txNonce=null,txSeen=false,unknownStreak=0,note='',graceUsed=false,gapGraceUsed=false;
+  while(Date.now()<deadline){const sleepStart=Date.now();
+    await new Promise(r=>setTimeout(r,2000));poll++;
+    if(!gapGraceUsed&&Date.now()-sleepStart>10000&&deadline-Date.now()<10000){
+      gapGraceUsed=true;deadline=Date.now()+10000}
     const rc=await rpc('eth_getTransactionReceipt',[hash]).catch(()=>null);
     // Only a well-formed receipt for THIS hash counts: a malformed,
     // foreign, or hashless receipt must never read as success.
@@ -710,6 +723,8 @@ async function sendTxInner(outId,label,data,value,previewLines,target){target=ta
       const key=rc.status+'|'+rc.blockNumber.toLowerCase()+'|'+
         (typeof rc.blockHash==='string'?rc.blockHash.toLowerCase():'');
       if(key!==seen){seen=key;
+        if(!graceUsed&&deadline-Date.now()<10000){
+          graceUsed=true;deadline=Date.now()+10000}
         out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+
           '\nSeen in block '+BigInt(rc.blockNumber).toString()+
           '; waiting for it to stick (reorg check)...');continue}
@@ -764,7 +779,9 @@ async function sendTxInner(outId,label,data,value,previewLines,target){target=ta
       if(next!==note){note=next;
 
         out(outId,'Sent: '+hash+'\n'+EXPLORER+'/tx/'+hash+'\n'+(note||'Waiting for confirmation...'))}}}
-  throw new Error('Sent but not confirmed within 2 minutes. '+(note?note+' ':'')+'Check '+EXPLORER+'/tx/'+hash)
+  throw new Error('Sent but not confirmed within 2 minutes. '+
+    (seen?'It was seen in a block but the receipt did not stick (possible reorg); do not resend until you check. ':'')+
+    (note?note+' ':'')+'Check '+EXPLORER+'/tx/'+hash)
   }finally{txInFlight=false}}
 
 const STATE=['gen','exportSeed','copySeed','restore','sign','copyProof','shareProof','verify','tamper','onchain','mint','passport','clearFile','connectWallet','anchorBtn','buyLicense','checkAnchor','exportEnc','copyEnc','restoreEnc','readPassport','withdrawBtn','coinBtn','rotPropose','rotApprove','rotCancel','rotExecute','rotRead'];
