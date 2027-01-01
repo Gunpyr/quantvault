@@ -283,3 +283,6 @@ engage real bfcache (fresh load verified; persisted handler covered
 synthetically — Safari/Firefox restore with beforeunload listeners);
 leaving despite the warning still loses the hash; brief unguarded gap
 between the coin and guardians sends. No deploy/spend/register.
+
+## Round 41 — 2027-01-01 01:14 WAT chain reorg / receipt finality
+7 assertions, stubbed wallet/RPC receipt sequences. Pre-fix 0/7. Fixed: first-seen receipt was final (reorged-out anchor read ANCHORED, reorged-out revert read "reverted" inviting duplicate payment, status flips unseen) — sendTx now requires the identical receipt (status+block+blockHash) on two consecutive polls, vanished/changed resets with honest reorg wording; trusted timestamp now checked against receipt blockHash (replacement block at same height drops it); hashless receipt no longer counts as this tx. 7/7 pass, wallet-failure 27/27, csp 20/20, supply 43/43, fuzz-deep [], lifecycle 16/16, roadmap 26/26, unslop 0. Rebuilt stamp receipt-reorg. Residual: two sightings is reorg resistance, not finality; deeper reorg still overturns the report. No deploy/spend/register.
