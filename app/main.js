@@ -456,7 +456,7 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
   const preview=previewLines.concat([
     'Contract: '+target,'From: '+walletAddr,'Value: '+fmtOKB(value)+' OKB',
     gas?'Estimated gas: '+BigInt(gas).toString()+' (wallet sets the final fee)':'Gas estimate unavailable; wallet will estimate.',
-    'Simulation passed. Your wallet will ask you to confirm.'+
+    'Simulation passed, and is re-checked when you confirm in case chain state changed. Your wallet will ask you to confirm.'+
     (rpcDegraded>degradedAtStart?
       '\nWarning: one X Layer RPC was unreachable, so the simulation is single-source and was not cross-checked.':'')]).join('\n');
   out(outId,'Transaction preview\n'+preview);
@@ -468,6 +468,23 @@ async function sendTx(outId,label,data,value,previewLines,target){target=target|
   txInFlight=true;
   try{
   await assertWalletCurrent(outId); // chain/account may have flipped under the dialog
+  // Contract state may have moved under the dialog too: the preview was
+  // simulated before it opened, and it can sit open indefinitely — the
+  // work gets anchored from another tab, the license already bought,
+  // the withdraw pending drained by a third party (anyone may trigger
+  // it), a rotation vetoed. Sending then burns gas on a known revert.
+  // Re-simulate at confirm time and fail closed: a revert/disagreement
+  // means the preview is stale; unreachable RPCs mean it cannot be
+  // re-checked. Either way nothing is sent and the user retries with a
+  // fresh preview. (State can still move between this check and
+  // inclusion; that residual is the mempool's, not the dialog's.)
+  try{await ethCall(data,walletAddr,value,target)}
+  catch(e){throw new Error((e.revert||e.disagreement)
+    ?label+' would fail onchain now ('+e.message+'). Chain state changed '+
+     'while the preview was open, so the preview no longer applies. '+
+     'Nothing was sent. Check the current state, then try again for a fresh preview.'
+    :'Could not re-check this transaction before sending ('+e.message+'). '+
+     'Nothing was sent. Retry when the connection is back.')}
   const hash=await wreq('eth_sendTransaction',
     [{from:walletAddr,to:target,data,value:'0x'+value.toString(16)}],outId);
   if(typeof hash!=='string'||!/^0x[0-9a-fA-F]{64}$/.test(hash))
