@@ -971,7 +971,15 @@ const confirmOverwrite=async()=>!seed||(seedSaved&&!works)||await askConfirm(
   (!seedSaved?'Its backup seed was never exported, so it cannot be recovered. ':'')+
   (works?`${works} signed work(s) and the current proof will be cleared.`:'The current identity will be replaced.'),
   'Replace identity','Cancel: keep current identity');
-addEventListener('beforeunload',e=>{if((seed&&!seedSaved)||txInFlight){e.preventDefault();e.returnValue=''}});
+// Leave guard (Back/swipe-back, reload, tab close, same-tab link):
+// prompt exactly when leaving destroys something that exists only in
+// this page -- an unexported seed, a proof never copied/shared (the
+// re-sign dialog already treats it as must-not-lose, but Back used to
+// discard it silently once the seed was backed up), an in-flight
+// send, or a pending confirm decision (desktop history-Back does not
+// close a modal dialog, it abandons the app under it; Stay must
+// leave the dialog open). Clean/saved state leaves with no prompt.
+addEventListener('beforeunload',e=>{if((seed&&!seedSaved)||(proof&&!proofSaved)||txInFlight||confirmResolve){e.preventDefault();e.returnValue=''}});
 // Browser form restoration resurrects typed field values on back/forward
 // navigation even though identity/proof are memory-only and gone: guardian
 // addresses and sealed text reappeared on a fresh page. Reset every control
