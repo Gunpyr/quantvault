@@ -3,6 +3,21 @@ import {sha256} from '@noble/hashes/sha2.js';
 import {keccak_256} from '@noble/hashes/sha3.js';
 import {scryptAsync} from '@noble/hashes/scrypt.js';
 const $=id=>document.getElementById(id);
+// Clearing a secret field with el.value='' is not enough: the browser's
+// per-field undo stack still holds the typed/pasted seed or passphrase,
+// and Ctrl+Z followed by redo (Ctrl+Shift+Z / Ctrl+Y, or a mobile
+// keyboard's undo/redo buttons) replays it into the cleared field.
+// Removing and reinserting the SAME node destroys that undo stack while
+// keeping its listeners, attributes and disabled state (verified
+// headless: value-only, disabled-toggle and blur all resurrect;
+// remove/reinsert, clone-replace and type-toggle do not -- same-node
+// reinsert is the only one that keeps the Enter-key handlers).
+function clearField(id,value){const el=$(id);if(!el)return;
+  const focused=document.activeElement===el,par=el.parentNode;
+  if(!par){el.value=value||'';return}
+  const nxt=el.nextSibling;par.removeChild(el);el.value=value||'';
+  par.insertBefore(el,nxt);
+  if(focused&&!el.disabled)el.focus()}
 // The seed lives in this page, so it must never operate inside a frame: a
 // cross-origin embedder cannot read the DOM, but it can overlay fake UI and
 // clickjack Generate/Export/Copy. GitHub Pages cannot send X-Frame-Options
@@ -970,11 +985,11 @@ addEventListener('beforeunload',e=>{if((seed&&!seedSaved)||txInFlight){e.prevent
 // form-history suggestions and manager cross-filling.
 addEventListener('pageshow',e=>{
   if(e.persisted){for(const id of['importSeed','encPass']){
-    const el=$(id);if(el)el.value=''}return}
+    clearField(id)}return}
   const d={title:'My work',price:'0.01',royalty:'10'};
   for(const id of['importSeed','encPass','encBackup','title','text','proofIn','price',
     'royalty','workId','coin','guardians','rotOld','rotNew','rotOldFp','rotNewFp']){
-    const el=$(id);if(el)el.value=d[id]||''}
+    clearField(id,d[id]||'')}
   applyShared();applyLaunch()}); // share/file intakes survive the reset; autofill does not
 $('gen').onclick=()=>busy('identity','gen',STATE,async()=>{try{
   if(!globalThis.crypto?.getRandomValues)
@@ -1017,8 +1032,8 @@ $('restore').onclick=()=>{let s;try{s=unhex($('importSeed').value.trim());
     ?'that is not a backup seed. Paste the 64 hex characters from Export backup (32 bytes), with no spaces or extra text.'
     :e.message),'bad','importSeed')}
   busy('identity','restore',STATE,async()=>{try{
-    if(!await confirmOverwrite()){$('importSeed').value='';return out('idOut','Restore cancelled. Current identity kept. The pasted seed was cleared from the field.')}
-    await identity(s,true);$('importSeed').value=''}
+    if(!await confirmOverwrite()){clearField('importSeed');return out('idOut','Restore cancelled. Current identity kept. The pasted seed was cleared from the field.')}
+    await identity(s,true);clearField('importSeed')}
     catch(e){out('idOut','Restore failed: '+e.message,'bad','importSeed')}})};
 
 // Encrypted seed backup: scrypt (N=2^17,r=8,p=1) + AES-256-GCM via WebCrypto.
@@ -1108,7 +1123,7 @@ function weakPass(pass){ // length in graphemes, not UTF-16 units (6 emoji is no
   if(new Set(g).size<4)return 'That passphrase uses too few different characters. Use a longer, varied passphrase; there is no reset if you forget it.';
   return null}
 $('exportEnc').onclick=()=>busy('enc','exportEnc',[...STATE,'encPass','encBackup'],async()=>{try{
-  const pass=$('encPass').value;$('encPass').value=''; // cleared on every exit path
+  const pass=$('encPass').value;clearField('encPass'); // cleared on every exit path
   if(!seed)return out('idOut','Generate identity first.','bad');
   const weak=weakPass(pass);
   if(weak)return out('idOut',weak,'bad','encPass');
@@ -1122,7 +1137,7 @@ $('exportEnc').onclick=()=>busy('enc','exportEnc',[...STATE,'encPass','encBackup
   out('idOut','ENCRYPTED BACKUP (safe to store; useless without your passphrase). '+
     'Copy it with "Copy encrypted backup" and store it somewhere safe. Until you do, this page still warns before replacing the identity.\n'+blob,
     undefined,undefined,'Encrypted backup shown in identity output. Copy and store it.');
-}catch(e){$('encPass').value='';out('idOut','Encrypted export failed: '+e.message,'bad')}});
+}catch(e){clearField('encPass');out('idOut','Encrypted export failed: '+e.message,'bad')}});
 $('copyEnc').onclick=async()=>{if(busyOp)return status('idOut','Wait for the current operation to finish, then copy.',true);
   if(!lastEncBlob)return out('idOut','Export an encrypted backup first, then copy it.','bad');
   if(!copyStart('idOut'))return;
@@ -1142,7 +1157,7 @@ $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBack
     // Oversize pastes reject fast: their length is known to whoever sent
     // them, so timing leaks nothing, and a size cap must stay a size cap.
     if(pass&&pass.length<=1024&&$('encBackup').value.length<=10000)await dummyScrypt(pass);
-    $('encPass').value='';return out('idOut',msg,'bad',field)};
+    clearField('encPass');return out('idOut',msg,'bad',field)};
   if($('encBackup').value.length>10000)
     return rejectBlob('Encrypted backup too long. Paste only the backup JSON.','encBackup');
   try{blob=JSON.parse($('encBackup').value.trim())}catch{
@@ -1156,9 +1171,9 @@ $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBack
      blob.kdf!=='scrypt'||blob.N!==131072||blob.r!==8||blob.p!==1)
     return rejectBlob('That is not a QuantVault encrypted backup.','encBackup');
   if(!pass)return out('idOut','Enter the passphrase for this backup.','bad','encPass');
-  if(pass.length>1024){$('encPass').value='';
+  if(pass.length>1024){clearField('encPass');
     return out('idOut','Passphrase too long (max 1024 characters).','bad','encPass')}
-  if(!crypto.subtle){$('encPass').value='';
+  if(!crypto.subtle){clearField('encPass');
     return out('idOut','Encrypted restore needs a secure context (https). Reopen QuantVault over https to use it.','bad')}
   let salt,iv,ct;
   try{if(!isCanonB64(blob.salt)||!isCanonB64(blob.iv)||!isCanonB64(blob.ciphertext))throw 0;
@@ -1175,15 +1190,15 @@ $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBack
     if(rawForm&&pass.normalize('NFC')===pass)break;
     try{const key=await encKey(pass,salt,rawForm);
       pt=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ct));break}catch{}}
-  $('encPass').value='';
+  clearField('encPass');
   if(!pt)return out('idOut','Restore failed: wrong passphrase or damaged backup.','bad','encPass');
   if(pt.length!==32){pt.fill(0);
     return out('idOut','Restore failed: backup did not contain a 32-byte seed.','bad','encBackup')}
   if(!await confirmOverwrite()){pt.fill(0);
     return out('idOut','Restore cancelled. Current identity kept.')}
   lastEncBlob=null;
-  await identity(pt,true);$('encBackup').value='';
-}catch(e){$('encPass').value='';out('idOut','Encrypted restore failed: '+e.message,'bad')}});
+  await identity(pt,true);clearField('encBackup');
+}catch(e){clearField('encPass');out('idOut','Encrypted restore failed: '+e.message,'bad')}});
 $('sign').onclick=()=>busy('sign','sign',STATE,async()=>{try{
   if(!keys)return out('signOut','Generate identity first.','bad');
   const k=keys,seq=identitySeq;
