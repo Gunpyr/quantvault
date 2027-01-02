@@ -70,6 +70,42 @@ const disp=s=>String(s).replace(/[\u0000-\u001F\u007F-\u009F]+/g,' ')
 // megabytes, and disp/replace over all of it freezes the page to produce
 // a 200-char string. 4x headroom covers stripped control/bidi chars.
 const errText=(s,n)=>disp((typeof s==='string'?s:String(s)).slice(0,Math.max(2000,(n||200)*4))).replace(/\s+/g,' ').trim().slice(0,n||200);
+// Proofs and encrypted backups are meant to travel, so they arrive
+// mangled by the road: markdown code fences (GitHub/X/Discord), email
+// "> " quoting and 72-column hard wrap inside the long hex/base64
+// strings, Word smart quotes, NBSP/ZWSP copied from web pages, a BOM
+// from Windows Notepad, chat prose around the JSON. Strict JSON.parse
+// rejected every one of those, so "paste it anywhere to verify" failed
+// on the first real paste. Repair candidates are tried only after the
+// exact text fails, in least-destructive order, and a repair can never
+// forge anything: the result still has to pass ML-DSA verification or
+// AES-GCM authentication downstream, and the verdict names the signer.
+// Two objects in one paste stay rejected (the extracted span will not
+// parse), as do single-quote JS literals and trailing commas.
+function parsePastedJSON(raw){
+  if(typeof raw!=='string')return null;
+  const t=raw.replace(/^\uFEFF/,'').trim();
+  if(!t)return null;
+  const unquote=x=>x.split(/\r?\n/).map(l=>l.replace(/^\s*>\s?/,'')).join('\n').trim();
+  const unfence=x=>{const m=/^```[A-Za-z0-9_-]*\s*\n([\s\S]*?)\n?```$/.exec(x.trim());
+    return m?m[1].trim():x};
+  const extract=x=>{const a=x.indexOf('{'),z=x.lastIndexOf('}');
+    return a>=0&&z>a?x.slice(a,z+1):x};
+  const smart=x=>x.replace(/[\u201C\u201D\u201E\u00AB\u00BB]/g,'"')
+    .replace(/[\u2018\u2019\u201A]/g,"'");
+  const invis=x=>x.replace(/\u00A0/g,' ').replace(/[\u200B\u2060\uFEFF]/g,'');
+  const dewrap=x=>x.replace(/\r\n|\r|\n/g,'');
+  const seeds=[t,unquote(t),unfence(t),unfence(unquote(t))];
+  const cands=[];
+  const push=x=>{if(x&&!cands.includes(x))cands.push(x)};
+  seeds.forEach(push);seeds.forEach(x=>push(extract(x)));
+  // Repairs, least destructive first; each also gets prose extraction.
+  for(const f of[x=>smart(invis(x)),x=>dewrap(smart(invis(x))),
+      x=>dewrap(smart(invis(x))).replace(/ /g,'')])
+    for(const x of[...cands]){push(f(x));push(extract(f(x)))}
+  for(const c of cands){try{const o=JSON.parse(c);
+    if(o&&typeof o==='object'&&!Array.isArray(o))return o}catch{}}
+  return null}
 // Manifest time is whatever the signer's device clock said: self-asserted,
 // never a trusted timestamp (only an onchain anchor would fix it in time).
 // Date.parse rolls impossible dates over (2026-02-30 -> Mar 2, T24:00 -> next
@@ -129,14 +165,13 @@ const applyShared=()=>{if(!shared)return;
   else if(shared.text.length>20000||shared.url.length>2048)
     out('signOut','Shared content is too large to load from a share link, so nothing was loaded. Paste the work below, or choose it as a file instead.','bad');
   else{
-    let proofShare=false;
     const t=shared.text.trim();
-    if(t.startsWith('{')){try{const p=JSON.parse(t);
-      proofShare=!!(p&&typeof p==='object'&&!Array.isArray(p)&&p.manifest&&
-        p.manifest.app==='QuantVault'&&typeof p.publicKey==='string'&&
-        typeof p.signature==='string')}catch{}}
+    const sharedProof=parsePastedJSON(t);
+    const proofShare=!!(sharedProof&&sharedProof.manifest&&
+      sharedProof.manifest.app==='QuantVault'&&typeof sharedProof.publicKey==='string'&&
+      typeof sharedProof.signature==='string');
     if(proofShare){
-      $('proofIn').value=t;go('proofIn');
+      $('proofIn').value=JSON.stringify(sharedProof);go('proofIn');
       out('verifyOut','Shared proof loaded. Nothing was verified automatically: check it, then press Verify proof.');
     }else{
       const notes=[];
@@ -198,13 +233,12 @@ const launchFile=async params=>{
     return fail(`"${name}" looks like a backup seed, so it was not loaded. Never open a seed with any app; if that file is your seed, keep it offline and secret.`);
   if(t.length>100000)
     return fail(`"${name}" is too large to be a QuantVault proof, so nothing was loaded. Paste only the proof JSON below.`);
-  let p=null;try{p=JSON.parse(t)}catch{}
-  if(!(p&&typeof p==='object'&&!Array.isArray(p)&&p.manifest&&
-      p.manifest.app==='QuantVault'&&typeof p.publicKey==='string'&&
-      typeof p.signature==='string'))
+  const p=parsePastedJSON(t);
+  if(!(p&&p.manifest&&p.manifest.app==='QuantVault'&&
+      typeof p.publicKey==='string'&&typeof p.signature==='string'))
     return fail(`"${name}" is not a QuantVault proof, so nothing was loaded. Open a proof JSON saved from QuantVault, or paste the proof below.`);
   const replaced=$('proofIn').value.trim()?' It replaced the proof text that was in the field.':'';
-  launchIntake={proof:t,msg:`Proof loaded from "${name}". Nothing was verified automatically: check it, then press Verify proof.${replaced}${extra}`};
+  launchIntake={proof:JSON.stringify(p),msg:`Proof loaded from "${name}". Nothing was verified automatically: check it, then press Verify proof.${replaced}${extra}`};
   applyLaunch();
   const e=$('proofIn');if(e.scrollIntoView)e.scrollIntoView({block:'center'})};
 
@@ -368,14 +402,16 @@ const isZeroAddr=a=>/^0x0{40}$/i.test(a||'');
 // decimal conversion is quadratic, so a million-digit paste in an engine
 // whose number input retains it would freeze the page only to be rejected
 // (>=61 integer digits is always >=2^256 wei). Leading zeros stay exact.
-function parseOKB(t){t=String(t).trim();if(!/^(\d+(\.\d{0,18})?|\.\d{1,18})$/.test(t))return null;
+function parseOKB(t){t=String(t).trim().replace(/\s*OKB$/i,''); // "0.5 OKB" paste; preview canonicalises
+  if(!/^(\d+(\.\d{0,18})?|\.\d{1,18})$/.test(t))return null;
   const[i0,f='']=t.split('.');const i=i0.replace(/^0+/,'')||'0';
   if(i.length>60)return null;
   const wei=BigInt(i)*BigInt('1000000000000000000')+BigInt(f.padEnd(18,'0')||'0');
   return wei<BigInt(2)**BigInt(256)?wei:null} // >=2^256 wei cannot encode in a uint256 word
 function fmtOKB(wei){const s=wei.toString().padStart(19,'0');const i=s.slice(0,-18),f=s.slice(-18).replace(/0+$/,'');
   return f?i+'.'+f:i}
-function parseRoyaltyBps(t){t=String(t).trim();if(!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(t))return null;
+function parseRoyaltyBps(t){t=String(t).trim().replace(/\s*%$/,''); // label says percent: "10%" paste
+  if(!/^(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(t))return null;
   const[i0,f='']=t.split('.');const i=i0.replace(/^0+/,'')||'0';
   if(i.length>3)return null; // >100% before Number() ever sees a huge string
   const bps=Number(i)*100+Number(f.padEnd(2,'0')||'0');return bps<=10000?bps:null}
@@ -1080,10 +1116,10 @@ $('copySeed').onclick=async()=>{if(busyOp)return status('idOut','Wait for the cu
       else status('idOut','Copied the previous identity\'s backup seed. That does not back up the current identity: copy its seed too.',true)}
     else status('idOut','Copy failed. Use Export backup and save the seed shown.',true)}
   finally{copyBusy=false}};
-$('restore').onclick=()=>{let s;try{s=unhex($('importSeed').value.trim());
+$('restore').onclick=()=>{let s;try{s=unhex($('importSeed').value.trim().replace(/-/g,'')); // hyphen-grouped transcription
     if(s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)')}
   catch(e){return out('idOut','Restore failed: '+(e.message==='invalid hex'
-    ?'that is not a backup seed. Paste the 64 hex characters from Export backup (32 bytes), with no spaces or extra text.'
+    ?'that is not a backup seed. Paste the 64 hex characters from Export backup (32 bytes); spaces and hyphens between groups are fine, extra text is not.'
     :e.message),'bad','importSeed')}
   busy('identity','restore',STATE,async()=>{try{
     if(!await confirmOverwrite()){clearField('importSeed');return out('idOut','Restore cancelled. Current identity kept. The pasted seed was cleared from the field.')}
@@ -1214,8 +1250,8 @@ $('restoreEnc').onclick=()=>busy('enc','restoreEnc',[...STATE,'encPass','encBack
     clearField('encPass');return out('idOut',msg,'bad',field)};
   if($('encBackup').value.length>10000)
     return rejectBlob('Encrypted backup too long. Paste only the backup JSON.','encBackup');
-  try{blob=JSON.parse($('encBackup').value.trim())}catch{
-    return rejectBlob('Paste the encrypted backup JSON first.','encBackup')}
+  blob=parsePastedJSON($('encBackup').value);
+  if(!blob)return rejectBlob('Paste the encrypted backup JSON first.','encBackup')
   // Exact shape: KDF parameters are part of the format, not decoration. A blob
   // claiming weaker (or absurd) parameters, or carrying extra fields, is not
   // a QuantVault backup, whatever it decrypts to.
@@ -1360,7 +1396,9 @@ function currentProof(){const raw=$('proofIn')?.value.trim();
   if(!raw)return proof;
   // Raw JSON.parse errors ("Unexpected token...") name no recovery, and a
   // stale bad paste silently overrides the held proof on every check.
-  try{return JSON.parse(raw)}catch{throw new Error('the pasted proof is not valid JSON. Fix the paste, or clear it to use the proof signed above.')}}
+  const p=parsePastedJSON(raw);
+  if(!p)throw new Error('the pasted proof is not valid JSON, even after removing markdown fences, email quoting and smart quotes. Paste only the proof JSON, or clear the paste to use the proof signed above.');
+  return p}
 $('verify').onclick=()=>{if(busyOp)return out('verifyOut','Wait for the current operation to finish, then verify.','bad');try{
   const p=currentProof();
   if(!p)return out('verifyOut','Sign something or paste a proof JSON first.','bad');
@@ -1597,9 +1635,9 @@ function eventLine(wk,ev){
     '); timestamp unavailable.'+link}}
 $('buyLicense').onclick=()=>busy('license','buyLicense',STATE,async()=>{try{
   const degradedAtStart=rpcDegraded;
-  const id=$('workId').value.trim().toLowerCase();
+  const id=$('workId').value.replace(/\s+/g,'').toLowerCase(); // PDF/email wrap inserts spaces
+  if(seedIn($('workId').value))return out('mintOut','That work ID is your backup seed. A work ID is public and is sent to the X Layer RPCs to look the work up; your seed must never be pasted here. Nothing was sent.','bad','workId');
   if(!/^0x[0-9a-f]{64}$/.test(id))return out('mintOut','Paste a work ID (0x plus 64 hex chars) first.','bad','workId');
-  if(seedIn(id))return out('mintOut','That work ID is your backup seed. A work ID is public and is sent to the X Layer RPCs to look the work up; your seed must never be pasted here. Nothing was sent.','bad','workId');
   await requireChain196();
   const{found,problems}=await findWork(id);
   if(!found.length){
@@ -1715,6 +1753,18 @@ $('withdrawBtn').onclick=()=>busy('withdraw','withdrawBtn',STATE,async()=>{try{
 }catch(e){out('passOut','Withdraw failed: '+e.message,'bad')}});
 $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try{
   let coin=$('coin').value.trim();const g=$('guardians').value.trim();
+  // Pasted coin links arrive dressed: markdown [text](url), <angle>
+  // links, and sentence punctuation that would otherwise be registered
+  // onchain as part of the URL forever. Unwrap/strip only what cannot
+  // be part of the intended link (balanced parens stay); the confirm
+  // preview shows the exact final URL before anything is sent.
+  const md=/^\[[^\]]*\]\((https:\/\/[^\s)]+)\)$/.exec(coin);
+  if(md)coin=md[1];
+  if(/^<https:\/\/[^\s>]+>$/.test(coin))coin=coin.slice(1,-1);
+  coin=coin.replace(/[.,;:!?]+$/,'');
+  for(const[open,close]of[['(',')'],['[',']'],['{','}']])
+    while(coin.endsWith(close)&&coin.split(close).length>coin.split(open).length)
+      coin=coin.slice(0,-1).replace(/[.,;:!?]+$/,'');
   if(coin.length>2048)return out('coinOut','Coin link too long (max 2048 chars).','bad','coin');
   if(g.length>1024)return out('coinOut','Guardians list too long (max 1024 chars).','bad','guardians');
   if(seedIn(coin))return out('coinOut','That coin link contains your backup seed. The link is stored onchain forever, readable by anyone, so saving it would give away this identity. Remove the seed from the link. Nothing was sent.','bad','coin');
@@ -1731,7 +1781,13 @@ $('coinBtn').onclick=()=>busy('coin','coinBtn',STATE,async()=>{const done=[];try
     // Contract cap is 512 bytes after URL encoding, not 2048 chars typed.
     if(new TextEncoder().encode(coin).length>512)
       return out('coinOut','Coin link too long onchain (max 512 bytes after URL encoding). Shorten it.','bad','coin')}
-  let parts=g?g.split(',').map(x=>x.trim()).filter(Boolean):[];
+  // Guardians arrive comma-, semicolon-, tab- or space-separated, and
+  // a spreadsheet column paste loses its newlines in this single-line
+  // field, concatenating the three addresses with no separator at all.
+  let parts=g?g.split(/[,;\s]+/).map(x=>x.trim()
+    .replace(/^[<"']+|[>"'.]+$/g,'')).filter(Boolean):[];
+  if(parts.length===1&&/^(0x[0-9a-fA-F]{40}){3}$/.test(parts[0]))
+    parts=parts[0].match(/0x[0-9a-fA-F]{40}/g);
   if(!coin&&!parts.length)return out('coinOut','Enter a coin link, three guardian addresses, or both.','bad','coin');
   if(parts.length&&parts.length!==3)return out('coinOut','Enter exactly 3 guardian wallet addresses, or leave blank.','bad','guardians');
   if(parts.some(a=>!isAddr(a)))return out('coinOut','Guardians must be wallet addresses (0x plus 40 hex chars), not names: the contract registers addresses.','bad','guardians');
