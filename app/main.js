@@ -948,6 +948,47 @@ let seed,keys,proof,works=0,seedSaved=true,proofSaved=true,pendingFile=null,last
 const seedIn=value=>{if(!seed||typeof value!=='string')return false;
   return value.toLowerCase().replace(/[^0-9a-f]/g,'').includes(hex(seed))};
 const seedShaped=value=>/^(0x)?[0-9a-fA-F]{64}$/.test(String(value||'').trim());
+// Ctrl/Cmd+A is scoped to the output region (selection-scope round),
+// but the native context menu / long-press "Select all" is not: it
+// selects the whole page, so copying or dragging that selection to
+// share a proof silently carries the displayed backup seed with it.
+// Guard the exit, not the menu (long-press Paste into fields must
+// keep working): a copy/cut/drag whose selection contains the seed
+// but is not confined to the seed's own region is redacted and
+// warned about. A selection confined to #idOut is the deliberate
+// manual-backup path and stays exact, as do copies from fields
+// (including the copyText fallback textarea) and the Copy buttons,
+// which write state directly and never pass through here.
+const seedExitGuard=verb=>e=>{
+  if(!seed)return;
+  const t=e.target;
+  if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'))return;
+  const sel=getSelection();
+  if(!sel||sel.isCollapsed)return;
+  const text=String(sel);
+  if(!seedIn(text))return;
+  const idOut=$('idOut');
+  const inside=n=>{const el=n&&(n.nodeType===1?n:n.parentElement);
+    return !!(el&&idOut&&idOut.contains(el))};
+  if(inside(sel.anchorNode)&&inside(sel.focusNode))return;
+  const redacted=text.replace(new RegExp(hex(seed),'gi'),'[backup seed removed]');
+  const dt=e.clipboardData||e.dataTransfer;
+  if(dt&&redacted!==text){dt.setData('text/plain',redacted);
+    if(verb==='dragged')dt.setData('text/html',
+      redacted.replace(/&/g,'&amp;').replace(/</g,'&lt;'));
+    // preventDefault on dragstart would cancel the drag outright;
+    // setting the data already replaces the default drag payload.
+    else e.preventDefault()}
+  // redacted===text means a dressed-up form (spaced bytes): fail
+  // closed, the clipboard/drag keeps its previous content.
+  else e.preventDefault();
+  status('idOut','Your selection included the backup seed, so it was '+
+    'removed from what you '+verb+'. Copying a proof must never carry '+
+    'the seed: use "Copy proof" for the proof, and copy the seed only '+
+    'from its own box in Step 1 when you mean to back it up.',true)};
+document.addEventListener('copy',seedExitGuard('copied'));
+document.addEventListener('cut',seedExitGuard('copied'));
+document.addEventListener('dragstart',seedExitGuard('dragged'));
 async function identity(s,restored){
   if(!(s instanceof Uint8Array)||s.length!==32)throw new Error('Seed must be 32 bytes (64 hex chars)');
   const seq=++identitySeq;
