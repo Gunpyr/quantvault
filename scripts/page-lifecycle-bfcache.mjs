@@ -144,7 +144,10 @@ async function signed(s){
 // 4. Leaving during the wallet send prompt (seed already backed up):
 //    beforeunload must warn — the tx may still submit without the page.
 {const s=await page({autoConfirm:true,hangSendMs:6000});await signed(s);
- ok('idle + seed saved: no leave warning (control)',!(await s.beforeUnload()));
+ // Round 70: seed saved but proof never copied -- leaving destroys
+ // the only proof, so the guard is armed even at idle.
+ ok('idle + seed saved, proof unsaved: leave warning armed (Round 70)',
+   await s.beforeUnload());
  await s.p.click('#anchorBtn');
  await s.p.waitForFunction(()=>window.__sendStarted,null,{timeout:10000});
  ok('during eth_sendTransaction: leave warning armed',await s.beforeUnload());
@@ -156,8 +159,11 @@ async function signed(s){
  await s.p.click('#anchorBtn');
  await s.p.waitForFunction(()=>document.getElementById('confirmDlg').open,
    null,{timeout:10000});
- ok('confirm preview open, nothing sent: no leave warning',
-   !(await s.beforeUnload()));
+ // Round 70: a pending confirm decision is guarded -- desktop
+ // history-Back abandons the app under the modal instead of
+ // cancelling it, so leaving must prompt (Stay keeps the dialog).
+ ok('confirm preview open, nothing sent: leave warning armed (Round 70)',
+   await s.beforeUnload());
  await s.p.click('#confirmSend');
  await s.p.waitForFunction(
    ()=>document.getElementById('mintOut').textContent.includes('Waiting for confirmation'),
@@ -173,7 +179,12 @@ async function signed(s){
  await s.p.waitForFunction(
    ()=>document.getElementById('mintOut').textContent.includes('ANCHORED'),
    null,{timeout:20000});
- ok('after confirmed send: leave warning disarmed',!(await s.beforeUnload()));
+ // Anchoring does not save the proof JSON, so the guard stays armed
+ // for the unsaved proof; copying the proof disarms it (no sticky nag).
+ ok('after confirmed send, proof unsaved: still armed (Round 70)',
+   await s.beforeUnload());
+ await s.p.click('#copyProof');await s.p.waitForTimeout(400);
+ ok('after copying proof: leave warning disarmed',!(await s.beforeUnload()));
  ok('no pageerrors (send lifecycle)',s.errs.length===0,s.errs.join(';'));
  await s.ctx.close()}
 
