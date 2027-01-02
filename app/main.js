@@ -270,6 +270,11 @@ function closeConfirm(v){
   const d=$('confirmDlg'),r=confirmResolve;confirmResolve=null;
   document.documentElement.style.overflow='';
   if(d&&d.open)d.close();
+  // The preview names amounts, recipients and guardians; once decided
+  // it has no reason to stay in the page (find/selection/reader already
+  // skip a closed dialog, but the text itself should not linger).
+  // askConfirm rewrites title and body before every showModal.
+  $('confirmTitle').textContent='';$('confirmBody').textContent='';
   if(confirmInvoker&&confirmInvoker.id&&!confirmInvoker.disabled&&document.contains(confirmInvoker))
     confirmInvoker.focus(); // if busy() disabled it, busy's finally restores focus
   confirmInvoker=null;if(r)r(v)}
@@ -1901,6 +1906,34 @@ document.addEventListener('keydown',e=>{
   const sel=getSelection();if(!sel)return;
   const range=document.createRange();range.selectNodeContents(el);
   sel.removeAllRanges();sel.addRange(range)});
+// Find-in-page inside an output region: the proof output is a 180px
+// box holding ~11k chars, and selection-based find (window.find, the
+// find embedded webviews use) selects a deep match without scrolling
+// the box or the page to it -- the match exists but sits thousands of
+// pixels below the fold, so searching the proof for a fingerprint or
+// the preview for an amount appears to find nothing. When a selection
+// lands entirely outside its output box's visible slice, scroll the
+// box (and the page, if the box itself is off-screen) to reveal it.
+// Selections intersecting the visible slice -- region select-all,
+// drag-select, keyboard extension -- are never touched, and an active
+// pointer drag is left to the browser's own auto-scroll.
+let pointerHeld=false;
+addEventListener('pointerdown',()=>{pointerHeld=true},true);
+addEventListener('pointerup',()=>{pointerHeld=false},true);
+addEventListener('pointercancel',()=>{pointerHeld=false},true);
+document.addEventListener('selectionchange',()=>{
+  if(pointerHeld)return;
+  const sel=getSelection();
+  if(!sel||!sel.rangeCount||sel.isCollapsed)return;
+  const node=sel.anchorNode;
+  const el=node?(node.nodeType===1?node:node.parentElement):null;
+  const box=el&&el.closest?el.closest('.out,#confirmBody'):null;
+  if(!box)return;
+  const r=sel.getRangeAt(0).getBoundingClientRect(),b=box.getBoundingClientRect();
+  if(r.bottom>=b.top&&r.top<=b.bottom)return; // already in the visible slice
+  box.scrollTop+=r.top-b.top-12;
+  const b2=box.getBoundingClientRect();
+  if(b2.bottom<0||b2.top>innerHeight)box.scrollIntoView({block:'nearest'})});
 // In-app install: Chromium fires beforeinstallprompt only when the app is
 // installable and not yet installed; capture it (preventDefault stops the
 // browser mini-infobar) and offer our own button instead. The event is
