@@ -1894,4 +1894,13 @@ if(navigator.serviceWorker&&(location.protocol==='https:'||location.hostname==='
     document.addEventListener('visibilitychange',()=>{
       if(document.visibilityState==='visible')reg.update().catch(()=>{})});
   }).catch(err=>console.warn('QuantVault offline shell unavailable:',err&&err.message||err));}
+// Degraded mode: every control ships disabled and #jsWarn ships visible,
+// so with JavaScript off, the bundle blocked (script blocker, CSP hash
+// mismatch, corrupt partial upload), or init throwing partway, the page
+// is honestly dead instead of accepting a seed into fields that do
+// nothing. Reaching this last init step is the proof the app is live:
+// only now enable the controls and hide the warning.
+for(const el of document.querySelectorAll('button,input,textarea,select'))
+  el.disabled=false;
+const jsWarn=$('jsWarn');if(jsWarn)jsWarn.hidden=true;
 }
