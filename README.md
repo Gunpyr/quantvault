@@ -233,7 +233,7 @@ second RPC instead of being reported as a verdict.
 
 ## Audit and testing
 
-QuantVault has been through 63 recorded audit/test rounds (2026-12-30 to
+QuantVault has been through 65 recorded audit/test rounds (2026-12-30 to
 2027-01-02), each a different level, never repeating a test. Full detail in
 [`AUDIT.md`](AUDIT.md); exact tests in [`TEST-LEDGER.md`](TEST-LEDGER.md).
 Highlights:
@@ -430,3 +430,10 @@ MIT — see [`LICENSE`](LICENSE). Copyright (c) 2026 Festus Sunday Onoruoyiza.
   wallet forged ANCHORED/Tx lines under "Connect failed:", bidi
   controls survived, and wallet message/code were uncapped. External
   error text is now cleaned and capped where it enters (errText).
+- Round 64: PWA file_handlers / launchQueue, 28/28 — opening a saved proof
+  .json with the installed app loads it for review (never auto-verifies),
+  seed-shaped/oversize/non-proof files refused without echo.
+- Round 65: display_override / window-controls-overlay, 43/43 — desktop
+  installs get the overlay title bar with the header as drag region,
+  content inset past OS controls on either side (Windows right, macOS
+  left), skip link clear of the control strip; standalone fallback kept.

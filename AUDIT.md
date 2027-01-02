@@ -465,3 +465,24 @@ scripts/layout-shift.mjs live geometry 375px: pre-fix 2 pass / 11 fail (updateba
 
 ## Round 64 — 2027-01-02 01:14 WAT PWA file_handlers / launchQueue intake
 28 assertions, headless Chromium, stubbed launchQueue, genuine proof, no spend. Pre-fix 13/28: manifest had no file_handlers and no launchQueue consumer, so opening a saved proof .json with the installed app did nothing. Fixed: manifest declares a single-client .json file handler; intake loads proof-shaped files into the proof field for review only (never auto-verify/generate), survives the pageshow reset via stash+reapply, refuses seed-shaped/oversize/non-proof/empty/unreadable files with plain explanations and no seed echo, cleans hostile filenames so they cannot forge verdict lines, discloses extra files and field replacement, and never swaps the field mid-operation or under a confirm dialog. protocol_handlers remain undeclared by design. 28/28 pass, share-target 40/40, installability 23/23, offline 11/11, csp 20/20, supply 43/43, fuzz-deep clean, all-buttons 74/74, unslop 0. Rebuilt file-handler-launch, index 145,027B. Residual: real OS association/installed launch untested headless; WAKE-1..6 still open. No deploy/spend/register.
+
+## Round 65 — 2027-01-02 02:14 WAT display_override / window-controls-overlay
+43 assertions, headless Chromium (real WCO unenterable headless: CDP
+display-mode emulation does not flip the mq; simulated pages unwrap the
+shipped WCO block with env(titlebar-area-*) replaced by OS geometry, CSP
+stripped for those pages only). Pre-fix 23/43: no display_override, so
+desktop installs kept the browser title bar, and the header geometry
+collided with overlay controls — badge/install right 925px vs Windows
+controls from 862px, logo left 60px vs macOS lights to 78px, focused
+skip link 12/12px under either, no drag region. Fixed: manifest
+display_override ["window-controls-overlay","standalone"], standalone
+retained; screen-only WCO media block makes the header the drag region
+with env(titlebar-area-x/width) insets past controls on either side,
+headside/skip no-drag, skip-focus offset by titlebar x+height; print and
+normal tab untouched (padding 6vw, app-region none). 43/43 across
+Windows/macOS/toggled-off/narrow geometries; installability 23/23, csp
+20/20, supply 43/43, offline 11/11, file-handler 28/28, share-target
+40/40, print-share 13/13, layout-shift 13/13, fuzz-deep clean,
+all-buttons 74/74, unslop 0. Rebuilt window-controls-overlay, index
+145,443B. Residual: real installed WCO + light theme-color strip
+unverified headless; WAKE-1..6 still open. No deploy/spend/register.

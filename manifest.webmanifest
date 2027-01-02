@@ -6,6 +6,10 @@
  "start_url": ".",
  "scope": ".",
  "display": "standalone",
+ "display_override": [
+  "window-controls-overlay",
+  "standalone"
+ ],
  "background_color": "#f4f1e8",
  "theme_color": "#0b6b4a",
  "icons": [
@@ -50,7 +54,9 @@
   {
    "action": ".",
    "accept": {
-    "application/json": [".json"]
+    "application/json": [
+     ".json"
+    ]
    },
    "launch_type": "single-client"
   }
