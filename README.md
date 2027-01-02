@@ -82,6 +82,8 @@ quantum-resistant identity.
 The app is installable and works offline after first load: Chromium
 shows an in-app **Install app** button when it offers installation, and
 iOS uses Add to Home Screen (apple-touch-icon + capable metas). The
+installed app also receives shares and can open a saved proof `.json`
+file directly (loaded for review, never auto-verified). The
 service worker precaches the app shell only — your seed is never networked or cached;
 a proof is sent to the X Layer RPC only when you click Verify on
 mainnet, and anchoring publishes it onchain). Identity and proofs live in memory only: nothing is written to

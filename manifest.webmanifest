@@ -45,5 +45,14 @@
    "text": "text",
    "url": "url"
   }
- }
+ },
+ "file_handlers": [
+  {
+   "action": ".",
+   "accept": {
+    "application/json": [".json"]
+   },
+   "launch_type": "single-client"
+  }
+ ]
 }
