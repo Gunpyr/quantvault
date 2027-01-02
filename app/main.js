@@ -197,10 +197,27 @@ const launchFile=async params=>{
 // busyOp also guards programmatic dispatchEvent, which bypasses disabled. identitySeq/proof
 // snapshots stop a stale completion overwriting newer state if inputs change mid-flight.
 let busyOp=null,identitySeq=0;
-const busy=async(op,btn,locks,fn)=>{if(busyOp)return;busyOp=op;const b=$(btn);b.setAttribute('aria-busy','true');
+// Queued-input guard: a second tap/press generated while a synchronous
+// op (ML-DSA keygen/sign) blocks the main thread is queued by the
+// browser and dispatched after busy() clears its lock, so one intended
+// activation ran the op twice (double-tap Generate/Sign popped the
+// replace-identity/proof dialog). An activation whose trusted input
+// timestamp falls inside the same button's previous busy window was
+// generated before the result could be seen, so drop it; a later
+// intentional activation runs normally. Synthetic clicks (Enter-key
+// shortcuts calling .click()) keep the keydown timestamp.
+let lastInputTs=0,lastKeyAt=-1e9;const busyWindow={};
+addEventListener('click',e=>{if(e.isTrusted)lastInputTs=e.timeStamp;
+  else if(performance.now()-lastKeyAt>100)lastInputTs=0},true); // synthetic: not queued input
+addEventListener('keydown',e=>{if(e.isTrusted){lastInputTs=e.timeStamp;lastKeyAt=performance.now()}},true);
+const busy=async(op,btn,locks,fn)=>{if(busyOp)return;
+  const w=busyWindow[btn];
+  if(w&&lastInputTs&&lastInputTs<w[1])return; // queued double-tap
+  busyOp=op;const started=performance.now();const b=$(btn);b.setAttribute('aria-busy','true');
   const invoker=document.activeElement;
   const els=[...new Set([...locks,...(typeof STATE!=='undefined'?STATE:[])])].map($).filter(Boolean);els.forEach(e=>e.disabled=true); // lock all: enabled-but-dead buttons mislead
-  try{return await fn()}finally{busyOp=null;applyWalletStale();els.forEach(e=>e.disabled=false);b.removeAttribute('aria-busy');
+  try{return await fn()}finally{busyOp=null;busyWindow[btn]=[started,performance.now()];
+    applyWalletStale();els.forEach(e=>e.disabled=false);b.removeAttribute('aria-busy');
     // Disabling the invoking button drops focus to BODY; keyboard users
     // would restart Tab order from the top. Restore it (field or button).
     const ae=document.activeElement;
