@@ -147,6 +147,51 @@ const applyShared=()=>{if(!shared)return;
         (notes.length?' '+notes.join(' '):''));
     }}};
 applyShared();
+// File-handler intake: the installed PWA declares file_handlers for .json
+// (manifest), so the OS can open a saved proof file with QuantVault. Same
+// discipline as the share target: load into the proof field for review
+// only, never auto-verify. The result is stashed and reapplied after the
+// pageshow field reset below, which would otherwise wipe a cold-launch
+// intake delivered before it. protocol_handlers stay undeclared on
+// purpose: URL intake is the DL-1 secret surface.
+let launchIntake=null;
+const applyLaunch=()=>{if(!launchIntake)return;
+  if(launchIntake.proof)$('proofIn').value=launchIntake.proof;
+  out('verifyOut',launchIntake.msg,launchIntake.bad?'bad':undefined)};
+const launchFile=async params=>{
+  const files=params&&params.files;
+  if(!files||!files.length)return;
+  const extra=files.length>1?` Only the first of ${files.length} files was opened; the rest were ignored.`:'';
+  const fail=msg=>{launchIntake={msg:msg+extra,bad:true};applyLaunch()};
+  // Never swap the proof field under a running operation or an open
+  // confirm dialog: stale-preview guards would fail closed, but the
+  // user would see a confusing abort instead of their file.
+  if(busyOp||confirmResolve)
+    return fail('A proof file was opened while QuantVault was busy, so it was not loaded. Finish or cancel the current step, then open the file again.');
+  let file;try{file=await files[0].getFile()}catch{
+    return fail('QuantVault could not read that file. It may have been moved or deleted; open it again, or paste the proof JSON below.')}
+  const name=trunc(disp(file.name||'proof file').trim(),80)||'proof file';
+  // Size gate before reading: a proof is ~11KB and the paste cap is
+  // 100k chars, so anything far larger is not a proof worth buffering.
+  if(file.size>200000)
+    return fail(`"${name}" is too large to be a QuantVault proof, so nothing was loaded. Open the proof JSON file (about 11 KB), or paste the proof below.`);
+  let text;try{text=await file.text()}catch{
+    return fail(`QuantVault could not read "${name}". Open it again, or paste the proof JSON below.`)}
+  const t=text.trim();
+  if(!t)return fail(`"${name}" is empty, so nothing was loaded. Open a QuantVault proof JSON file, or paste the proof below.`);
+  if(/^(0x)?[0-9a-fA-F]{64}$/.test(t))
+    return fail(`"${name}" looks like a backup seed, so it was not loaded. Never open a seed with any app; if that file is your seed, keep it offline and secret.`);
+  if(t.length>100000)
+    return fail(`"${name}" is too large to be a QuantVault proof, so nothing was loaded. Paste only the proof JSON below.`);
+  let p=null;try{p=JSON.parse(t)}catch{}
+  if(!(p&&typeof p==='object'&&!Array.isArray(p)&&p.manifest&&
+      p.manifest.app==='QuantVault'&&typeof p.publicKey==='string'&&
+      typeof p.signature==='string'))
+    return fail(`"${name}" is not a QuantVault proof, so nothing was loaded. Open a proof JSON saved from QuantVault, or paste the proof below.`);
+  const replaced=$('proofIn').value.trim()?' It replaced the proof text that was in the field.':'';
+  launchIntake={proof:t,msg:`Proof loaded from "${name}". Nothing was verified automatically: check it, then press Verify proof.${replaced}${extra}`};
+  applyLaunch();
+  const e=$('proofIn');if(e.scrollIntoView)e.scrollIntoView({block:'center'})};
 
 // Async ops lock every button whose state they read/write (coin draft is unrelated and stays live).
 // busyOp also guards programmatic dispatchEvent, which bypasses disabled. identitySeq/proof
@@ -913,7 +958,7 @@ addEventListener('pageshow',e=>{
   for(const id of['importSeed','encPass','encBackup','title','text','proofIn','price',
     'royalty','workId','coin','guardians','rotOld','rotNew','rotOldFp','rotNewFp']){
     const el=$(id);if(el)el.value=d[id]||''}
-  applyShared()}); // a share-target intake survives the reset; autofill does not
+  applyShared();applyLaunch()}); // share/file intakes survive the reset; autofill does not
 $('gen').onclick=()=>busy('identity','gen',STATE,async()=>{try{
   if(!globalThis.crypto?.getRandomValues)
     return out('idOut','Secure random is unavailable in this browser, so no identity can be generated here. Use a current browser over https.','bad');
@@ -1791,6 +1836,10 @@ $('installBtn').onclick=async()=>{const b=$('installBtn');
   try{await promptEvent.prompt();await promptEvent.userChoice}catch{}};
 addEventListener('appinstalled',()=>{deferredInstall=null;
   const b=$('installBtn');if(b)b.hidden=true});
+// File-handler consumer, registered last so every state it checks
+// (busyOp, confirmResolve) exists before any delivery can fire.
+if(window.launchQueue&&typeof window.launchQueue.setConsumer==='function')
+  try{window.launchQueue.setConsumer(launchFile)}catch{}
 // OFF-1/3: offline shell + honest mainnet button label when offline.
 const netLabel=()=>{$('onchain').textContent=navigator.onLine?'Verify on mainnet':'Verify on mainnet (offline)'};
 addEventListener('online',netLabel);addEventListener('offline',netLabel);netLabel();
